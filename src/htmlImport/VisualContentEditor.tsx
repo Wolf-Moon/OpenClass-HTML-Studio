@@ -1,0 +1,691 @@
+import {CanvasTextTools} from './CanvasTextTools';
+import type {CanvasRule} from './canvasText';
+import {QuickTextEditor,type TextEdit} from './QuickTextEditor';
+import {collectionInitial} from './collectionValues';
+import {CollectionEditor} from './CollectionEditor';
+import type {LiteralData} from './scriptText';
+import {FontFamilySelect} from '../LocalFonts';
+import type { TextStyle, TextAppearance } from './textAppearance';
+import { useEffect, useRef, useState } from 'react';
+import {installPreviewSDK,type PreviewRequest} from './offlineClassroom';
+import {installPreviewData} from './previewData';
+import { buildImportedPreview } from './build';
+import { dataURL } from '../projectValidation';
+import { fileContent, type Analysis } from './source';
+
+const imageFormats='image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg';
+async function replacementFile(file:File,kind:string){
+  const f = fileContent(file.name, new Uint8Array(await file.arrayBuffer()));
+  if(kind==='image'&&f.mime==='image/svg+xml'){
+    const svg=new DOMParser().parseFromString(f.text||'','image/svg+xml');
+    if(svg.querySelector('parsererror')||svg.documentElement.localName!=='svg'||svg.documentElement.namespaceURI!=='http://www.w3.org/2000/svg')
+      throw Error('无法读取 SVG，请检查文件格式。原图已保留。');
+    // Use an image URL only. Never insert the uploaded markup into the page.
+    f.src=dataURL(new TextEncoder().encode(f.text!),f.mime);
+  }
+  if (!(kind === 'audio' ? /^data:audio\/(mpeg|mp3|wav|x-wav|ogg|mp4|aac|flac);/i : kind === 'video' ? /^data:video\/(mp4|webm);/i : /^data:image\/(png|jpeg|webp|gif|svg\+xml);/i).test(f.src || ''))
+    throw Error(kind === 'audio' ? '请选择MP3/WAV/OGG/M4A/AAC/FLAC音频' : kind === 'video' ? '请选择MP4或WebM视频' : '请选择 PNG、JPEG、WebP、GIF 或 SVG 图片');
+  return f;
+}
+
+/** Only accepts a known parameter key from our own preview frame; no arbitrary commands. */
+export function VisualContentEditor({
+  analysis,classroom,stageOnly=false,staged=false,
+  deletedElements = [],
+  onDeletedChange,
+  values,
+  assets,
+  onChange,
+  width,
+  height,
+  onExport,
+  collectionValues = {}, onCollectionsChange, history,
+}: {
+  collectionValues?: Record<string,LiteralData>;
+  onCollectionsChange?: (v:Record<string,LiteralData>)=>void;
+  history?: {undo:()=>void;redo:()=>void;undoCount:number;redoCount:number;revision:number;setGroup:(id:string)=>void};
+  analysis: Analysis;
+  classroom?:PreviewRequest;
+  stageOnly?:boolean;
+  staged?:boolean;
+  deletedElements?: {
+    page: string;
+    selector: string;
+    label: string;
+    x?: number;
+    y?: number;
+    left?: number;
+    top?: number;
+    boxWidth?:number; boxHeight?:number;
+    width?: number;
+    height?: number;
+    layoutPeers?: {selector:string;width:number;height:number}[];
+    fontSize?: number;
+    textStyle?: TextStyle;
+    textAppearance?: TextAppearance;
+    isText?: boolean;
+    plainText?: string;
+    originalText?: string;
+    textEdits?: TextEdit[];
+    canvasText?:CanvasRule;
+  }[];
+  onDeletedChange?: (
+    items: {
+      page: string;
+      selector: string;
+      label: string;
+      x?: number;
+      y?: number;
+      left?: number;
+      top?: number;
+    boxWidth?:number; boxHeight?:number;
+    width?: number;
+    height?: number;
+    layoutPeers?: {selector:string;width:number;height:number}[];
+    fontSize?: number;
+    textStyle?: TextStyle;
+    textAppearance?: TextAppearance;
+    isText?: boolean;
+    plainText?: string;
+    originalText?: string;
+    textEdits?: TextEdit[];
+    canvasText?:CanvasRule;
+    }[],
+  ) => void;
+  values: Record<string, string>;
+  assets: Record<string, string>;
+  onChange: (values: Record<string, string>, assets: Record<string, string>, key: string) => void;
+  width: number;
+  height: number;
+  onExport?: () => void;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const nonce = useRef('');
+  const [routes,setRoutes]=useState<string[]>([]),[route,setRoute]=useState('');
+  const [fixtures,setFixtures]=useState<Record<string,string>>({});
+  const [fixtureError,setFixtureError]=useState('');
+  useEffect(()=>{setRoutes([]);setRoute('');setFixtures(old=>Object.keys(old).length?{}:old);setFixtureError('');},[analysis]);
+  useEffect(()=>{
+    const receive=async(e:MessageEvent)=>{
+      const m=e.data,win=frame.current?.contentWindow;
+      if(!win||e.source!==win||!nonce.current||m?.token!==nonce.current)return;
+      if(m.kind==='oci-data-route' && typeof m.route==='string' && m.route.length<=2048){
+        setRoutes(old=>old.includes(m.route)||old.length>=100?old:[...old,m.route]);return;
+      }
+      if(m.kind!=='oci-classroom-request'||!classroom)return;
+      const response={kind:'oci-classroom-result',id:m.id,token:m.token,frameToken:m.frameToken};
+      try{const result=await classroom(m.type,m.payload);win.postMessage({...response,result},'*');}
+      catch(e){win.postMessage({...response,error:String(e)},'*');}
+    };
+    window.addEventListener('message',receive);return ()=>window.removeEventListener('message',receive);
+  },[classroom]);
+  const requestedPick=useRef(true);
+  const previewResources=useRef(new Map<string,Blob>());
+  useEffect(()=>{const receive=(e:MessageEvent)=>{if(e.source===frame.current?.contentWindow&&e.data?.kind==='oci-preview-ready'&&e.data.token===nonce.current){e.source?.postMessage({kind:'oci-pick-mode',token:nonce.current,enabled:requestedPick.current},'*');e.source?.postMessage({kind:'oci-preview-assets',token:nonce.current,entries:[...previewResources.current]},'*');}};window.addEventListener('message',receive);return()=>window.removeEventListener('message',receive);},[]);
+  const [html, setHTML] = useState(''),
+    [keys, setKeys] = useState<string[]>([]),
+    [selected, setSelected] = useState('');
+  const [picking, setPicking] = useState(true),
+    [message, setMessage] = useState('');
+  const [target, setTarget] = useState<{
+    page: string;
+    selector: string;
+    label: string;
+    x?: number;
+    y?: number;
+    left?: number;
+    top?: number;
+    boxWidth?:number; boxHeight?:number;
+    width?: number;
+    height?: number;
+    layoutPeers?: {selector:string;width:number;height:number}[];
+    fontSize?: number;
+    textStyle?: TextStyle;
+    textAppearance?: TextAppearance;
+    isText?: boolean;
+    plainText?: string;
+    originalText?: string;
+    textEdits?: TextEdit[];
+    canvasText?:CanvasRule;
+  } | null>(null);
+  const [quick,setQuick]=useState<TextEdit|null>(null);
+  const iconInput=useRef<HTMLInputElement>(null);
+  const mediaInput=useRef<HTMLInputElement>(null);
+  const [replaceShared,setReplaceShared]=useState(false);
+  const [browse,setBrowse]=useState<{key?:string;icon?:boolean}|null>(null);
+  const batch=useRef<NonNullable<typeof target>[]>([]);
+  const [selectionCount,setSelectionCount]=useState(0);
+  const [swapTarget, setSwapTarget] = useState<typeof target>(null);
+  const [search,setSearch] = useState('');
+  const [live,setLive] = useState(true);
+  const lastLive = useRef<Record<string,string>>({});
+  const lastAssets=useRef<Record<string,string>>({});
+  const previewCollections=useRef(collectionValues);
+  useEffect(()=>{
+    if(!live || !html)return;
+    const timer=setTimeout(()=>{
+      const changed=analysis.parts.filter(p=>(values[p.key]??p.value)!==(lastLive.current[p.key]??p.value));
+      const patch=Object.fromEntries(changed.map(p=>[p.key,values[p.key]??p.value]));
+      if(changed.length){
+        frame.current?.contentWindow?.postMessage({kind:'oci-live-values',token:nonce.current,values:patch,images:Object.fromEntries(changed.filter(p=>p.kind!=='text').map(p=>[patch[p.key],assets[patch[p.key]]]).filter(([,src])=>!!src))},'*');
+        setMessage(changed.some(p=>p.script)?'已即时更新可定位的画面文字；脚本判断、答案和计算结果须点击更新编辑预览后核验。':'已即时更新相关内容，未重载网页。');
+      }
+      lastLive.current={...values};lastAssets.current=assets;
+    },250);
+    return ()=>clearTimeout(timer);
+  },[live,html,values,assets,analysis]);
+  const changeDeleted = (items: typeof deletedElements) => {
+    onDeletedChange?.(items);
+    frame.current?.contentWindow?.postMessage(
+      { kind: 'oci-delete', token: nonce.current, items },
+      '*',
+    );
+  };
+  const covered=(p:Analysis['parts'][number])=>(analysis.collections||[]).some(c=>Object.hasOwn(collectionValues,c.id)&&p.page===c.page&&p.script?.index===c.index&&p.script.start>=c.start&&p.script.end<=c.end);
+  const activeEdit=target?.textEdits?.find(t=>t.before===target.originalText);
+  const part = (activeEdit&&keys.includes(selected)&&analysis.parts.some(p=>p.key===selected&&p.kind==='text'))||stageOnly|| (staged && typeof target?.plainText==='string')
+    ? undefined : analysis.parts.find((p) => p.key === selected && !covered(p));
+  useEffect(()=>{
+    if(!browse)return;
+    setBrowse(null);
+    if(browse.icon&&iconInput.current)iconInput.current.click();
+    else if(part?.key===browse.key&&mediaInput.current)mediaInput.current.click();
+    else setMessage('未定位到可替换的素材，请在素材列表中选择。');
+  },[browse,part]);
+  const localSite=!!(target?.textAppearance?.imageSite && part?.kind==='image' && part.resource && keys.includes(part.key) && onDeletedChange);
+  const savedSite=localSite&&target?deletedElements.find(p=>p.page===target.page&&p.selector===target.selector):undefined;
+  const siteImage=part?savedSite?.textStyle?.localImages?.[part.key]:undefined;
+  const setSiteImage=(src?:string)=>{
+    if(!target||!part)return;
+    const item={...target,...savedSite};
+    const localImages={...item.textStyle?.localImages};
+    if(src)localImages[part.key]=src;else delete localImages[part.key];
+    const next={...item,textStyle:{...item.textStyle,localImages:Object.keys(localImages).length?localImages:undefined}};
+    setTarget(next);batch.current=[next];
+    changeDeleted([...deletedElements.filter(p=>p.page!==target.page||p.selector!==target.selector),next]);
+    setMessage(src?'已替换此处图片，其他位置保持不变。':'此处已恢复使用共用图片。');
+  };
+  const mediaPreview=part && part.kind!=='text'
+    ? siteImage || assets[values[part.key]] || (part.resource ? analysis.source.files[part.resource]?.src : undefined)
+    : undefined;
+  const appearance = {...target?.textAppearance, ...target?.textStyle};
+  const changeTextStyle = (style:TextStyle, fontSize?:number) => {
+    if(!target)return;
+    const chosen=batch.current.length?batch.current:[target];
+    const next=chosen.map(item=>{const saved=deletedElements.find(p=>p.page===item.page&&p.selector===item.selector);return {...item,...saved,textStyle:{...item.textStyle,...saved?.textStyle,...style},...(fontSize!==undefined?{fontSize}:{})};});
+    batch.current=next;setTarget(next.find(p=>p.page===target.page&&p.selector===target.selector)||next[0]);
+    changeDeleted([...deletedElements.filter(p=>!next.some(n=>n.page===p.page&&n.selector===p.selector)),...next]);
+    setMessage(next.length>1?`已统一修改 ${next.length} 个元素的样式，导出时保留。`:'元素外观已更新，导出时保留。');
+  };
+  const colorHex = (color:string) => {
+    if(/^#[0-9a-f]{6}$/i.test(color))return color;
+    const rgb=color.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+    return rgb?'#'+rgb.slice(1,4).map(v=>Math.min(255,Number(v)).toString(16).padStart(2,'0')).join(''):'#000000';
+  };
+  useEffect(() => {
+    setQuick(null);setBrowse(null);
+    setHTML('');
+    setKeys([]);
+    setSelected('');
+    setTarget(null);batch.current=[];setSelectionCount(0);
+    nonce.current = '';
+  }, [analysis, width, height]);
+  useEffect(() => {
+    const receive = (e: MessageEvent) => {
+      if (
+        e.source !== frame.current?.contentWindow ||
+        !nonce.current ||
+        e.data?.token !== nonce.current ||
+        !['oci-pick', 'oci-move', 'oci-resize', 'oci-history'].includes(e.data.kind)
+      )
+        return;
+      if(e.data.kind==='oci-history'){e.data.redo?history?.redo():history?.undo();return;}
+      if(e.data.gesture)history?.setGroup('gesture-'+e.data.gesture);
+      const found = Array.isArray(e.data.keys)
+        ? e.data.keys.filter(
+            (k: unknown) => typeof k === 'string' && analysis.parts.some((p) => p.key === k),
+          )
+        : [];
+      const incoming = e.data.target;
+      if (['oci-move', 'oci-resize'].includes(e.data.kind) && incoming) {
+        const members=batch.current;
+        const source=members.find(p=>p.page===incoming.page && p.selector===incoming.selector);
+        if(e.data.kind==='oci-move' && members.length>1 && source){
+          const previous=deletedElements.find(p=>p.page===source.page&&p.selector===source.selector)??source;
+          const dx=incoming.x-(previous.x??0),dy=incoming.y-(previous.y??0);
+          const next=members.map(p=>{
+            const saved={...p,...deletedElements.find(v=>v.page===p.page&&v.selector===p.selector)};
+            // A selected ancestor already carries its selected descendants.
+            if(p.page===incoming.page && e.data.carried?.includes(p.selector))return saved;
+            return {...saved,x:(saved.x??0)+dx,y:(saved.y??0)+dy};
+          });
+          changeDeleted([...deletedElements.filter(v=>!next.some(p=>p.page===v.page&&p.selector===v.selector)),...next]);
+          batch.current=next;setTarget(next.at(-1)!);setMessage(`已移动 ${next.length} 个元素。`);return;
+        }
+        changeDeleted([
+          ...deletedElements.filter(
+            (x) => x.page !== incoming.page || x.selector !== incoming.selector,
+          ),
+          incoming,
+        ]);
+        setTarget(incoming);
+        setMessage(e.data.kind === 'oci-resize' ? '大小已调整，保存和导出时保留。' : '位置已移动，保存和导出时保留。');
+        return;
+      }
+      if (swapTarget && incoming) {
+        if (swapTarget.page !== incoming.page) {
+          setMessage('只能交换同一内嵌页面内的元素。');
+          return;
+        }
+        const first = {
+          ...swapTarget,
+          x: (swapTarget.x || 0) + (incoming.left || 0) - (swapTarget.left || 0),
+          y: (swapTarget.y || 0) + (incoming.top || 0) - (swapTarget.top || 0),
+        };
+        const second = {
+          ...incoming,
+          x: (incoming.x || 0) + (swapTarget.left || 0) - (incoming.left || 0),
+          y: (incoming.y || 0) + (swapTarget.top || 0) - (incoming.top || 0),
+        };
+        changeDeleted([
+          ...deletedElements.filter(
+            (x) =>
+              !(
+                x.page === incoming.page &&
+                [incoming.selector, swapTarget.selector].includes(x.selector)
+              ),
+          ),
+          first,
+          second,
+        ]);
+        setSwapTarget(null);
+        setTarget(null);
+        setMessage('两个元素的位置已交换。');
+        return;
+      }
+      if(e.data.additive&&incoming){const exists=batch.current.some(p=>p.page===incoming.page&&p.selector===incoming.selector);batch.current=exists?batch.current.filter(p=>p.page!==incoming.page||p.selector!==incoming.selector):[...batch.current,incoming];}
+      else batch.current=incoming?[incoming]:[];
+      setSelectionCount(batch.current.length);
+      setTarget(batch.current.at(-1)||null);
+      setKeys(found);setReplaceShared(false);
+      setSelected(found[0] || '');
+      if(e.data.edit&&incoming&&requestedPick.current){
+        if(e.data.edit==='text'){
+          if(typeof incoming.plainText!=='string'){
+            setMessage('请双击具体的文字。含多个子元素的容器和画布内部不能整块编辑。');
+          }else{
+            const before=incoming.originalText??incoming.plainText;
+            setQuick(incoming.textEdits?.find((t:TextEdit)=>t.before===before)??{before,after:incoming.plainText});
+          }
+        }else if(incoming.textAppearance?.svgIcon){
+          setBrowse({icon:true});
+          setMessage('选择一张图片替换图标，原按钮的操作会保留。');
+        }else if(stageOnly){
+          setMessage('图片和视频属于共用素材，请切换到“所有阶段”后双击替换。');
+        }else{
+          const media=analysis.parts.find(p=>found.includes(p.key)&&p.kind===e.data.edit&&!covered(p));
+          if(media){setSelected(media.key);setBrowse({key:media.key});setMessage('请选择替换文件，取消将保留原素材。');}
+          else setMessage('未找到对应素材，请检查素材列表或动态数据。');
+        }
+        return;
+      }
+      setMessage(
+        found.length
+          ? '已定位内容参数；修改后点击更新预览。'
+          : typeof incoming?.plainText==='string' ? '可直接修改所选元素的显示文字。' : '此位置尚无文字参数。含多个子元素的模块请选中内部文字；画布文字可双击或从画布文字列表中选取。',
+      );
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [analysis, deletedElements, swapTarget, history, stageOnly, collectionValues]);
+  const refresh = () => {
+    try {
+      batch.current=[];setSelectionCount(0);setTarget(null);
+      nonce.current = crypto.randomUUID();
+      previewResources.current.clear();const mediaKeys=new Map<string,string>();
+      const p = buildImportedPreview(analysis, {
+        name: '可视化编辑预览',
+        width,
+        height,
+        enabled: analysis.parts.map((p) => p.key),
+        navigation: true,
+        incomplete: true,
+        parameterValues: values,
+        parameterAssets: assets,
+        previewToken: nonce.current,
+        previewScripts:'function(token){('+installPreviewData.toString()+')(token,'+JSON.stringify(fixtures).replace(/</g,'\\u003c')+');'+(classroom?'('+installPreviewSDK.toString()+')(token);':'')+'}',
+        prepareMedia:src=>{
+          if(!/^data:[^;,]+;base64,/i.test(src))return src;
+          const known=mediaKeys.get(src);if(known)return known;
+          const comma=src.indexOf(','),chunks:Uint8Array[]=[];
+          for(let i=comma+1;i<src.length;i+=65536){const raw=atob(src.slice(i,i+65536));chunks.push(Uint8Array.from(raw,c=>c.charCodeAt(0)));}
+          const key='oci-host:'+mediaKeys.size;mediaKeys.set(src,key);previewResources.current.set(key,new Blob(chunks as BlobPart[],{type:src.slice(5,src.indexOf(';'))}));return key;
+        },
+        deletedElements,
+        collectionValues,
+      });
+      previewCollections.current=collectionValues;
+      setHTML(p);
+      requestedPick.current=true;setPicking(true);
+      lastLive.current={...values};lastAssets.current=assets;
+      setMessage(
+        '选取模式下点击只定位参数；切换到操作模式可以翻页、打开线索或弹窗，再返回选取模式。',
+      );
+    } catch (e) {
+      setMessage(String(e));
+    }
+  };
+  useEffect(()=>{
+    if(!history?.revision||!html)return;
+    // Restore persisted edits in the existing document; never restart the lesson
+    // just to undo a style, resize, move, deletion or visible text change.
+    const changed=analysis.parts.filter(p=>{
+      const next=values[p.key]??p.value,previous=lastLive.current[p.key]??p.value;
+      return next!==previous||(p.kind!=='text'&&assets[next]!==lastAssets.current[previous]);
+    });
+    const patch=Object.fromEntries(changed.map(p=>[p.key,values[p.key]??p.value]));
+    frame.current?.contentWindow?.postMessage({kind:'oci-delete',token:nonce.current,items:deletedElements},'*');
+    if(changed.length)frame.current?.contentWindow?.postMessage({kind:'oci-live-values',token:nonce.current,values:patch,images:Object.fromEntries(changed.filter(p=>p.kind!=='text').map(p=>[patch[p.key],assets[patch[p.key]]]).filter(([,src])=>!!src))},'*');
+    lastLive.current={...values};lastAssets.current=assets;
+    setTarget(null);setSwapTarget(null);batch.current=[];setSelectionCount(0);
+    const scripted=changed.some(p=>p.script);
+    setMessage(JSON.stringify(collectionValues)!==JSON.stringify(previewCollections.current)||scripted?'已撤销或重做，当前画面保持不变。题库或脚本逻辑已恢复；需要重新运行逻辑时，请点击“更新编辑预览”。':'已撤销或重做，仅更新修改过的元素，保留当前页面与交互状态。');
+  },[history?.revision]);
+  useEffect(()=>{refresh();},[analysis,width,height,classroom,fixtures]);
+  return (
+    <section className="html-visual-editor" aria-label="预览选取编辑" onKeyDownCapture={e=>{
+      if(!history||!(e.ctrlKey||e.metaKey)||!['z','y'].includes(e.key.toLowerCase()))return;
+      e.stopPropagation();
+      const n=e.target as HTMLElement;if(n.matches('input,textarea')||n.isContentEditable)return;
+      e.preventDefault();e.shiftKey||e.key.toLowerCase()==='y'?history.redo():history.undo();
+    }}>
+      {quick&&target&&<QuickTextEditor value={quick} appearance={appearance}
+        onCancel={()=>setQuick(null)}
+        onApply={edit=>{
+          const edits=(target.textEdits||[]).filter(t=>t.before!==edit.before);
+          if(edit.before!==edit.after||edit.lines)edits.push(edit);
+          const next={...target,plainText:edit.after,originalText:edit.before,textEdits:edits};
+          setTarget(next);batch.current=[next];setQuick(null);
+          changeDeleted([...deletedElements.filter(t=>t.page!==next.page||t.selector!==next.selector),next]);
+          setMessage('已更新这处文字和段落，原来的按钮和交互保留。');
+        }}/>}
+      <div className="oci-toolbar"><div className="oci-mode" role="group" aria-label="预览操作模式">
+        {[false,true].map(next=><button key={String(next)} aria-pressed={picking===next} disabled={!html} onClick={()=>{requestedPick.current=next;setPicking(next);frame.current?.contentWindow?.postMessage({kind:'oci-pick-mode',token:nonce.current,enabled:next},'*');}}>{next?'选取元素':'页面操作'}</button>)}
+      </div><small>双击文字编辑，双击图片或视频替换。画布文字可直接拖动。</small></div>
+      <div className="oci-stage">
+      {html ? <iframe key={nonce.current} ref={frame} title="内容选取预览" sandbox="allow-scripts" srcDoc={html} /> : <div className="oci-empty"><h3>课件预览</h3><p>打开预览后，可以操作原网页或选取元素。</p><button onClick={refresh}>打开编辑预览</button></div>}
+      </div>
+      <aside className="oci-inspector" aria-label="元素属性">
+      <h3>{picking ? (target ? '已选中：'+target.label : '选取元素') : '页面操作模式'}</h3>
+      {!target && <p>像正常上课一样点击、翻页或打开弹窗，再切换到“选取元素”微调内容。</p>}
+      {history&&<div className="oci-history" onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())){e.preventDefault();e.stopPropagation();e.shiftKey||e.key.toLowerCase()==='y'?history.redo():history.undo();}}}>
+        <button type="button" disabled={!history.undoCount} onClick={history.undo}>撤销（{history.undoCount}/100）</button>
+        <button type="button" disabled={!history.redoCount} onClick={history.redo}>重做（{history.redoCount}）</button>
+        <small>保留最近 100 步；输入框内可用系统撤销，预览选取模式支持 Ctrl+Z / Ctrl+Shift+Z。</small>
+      </div>}
+
+      {onDeletedChange&&<CanvasTextTools frame={frame} nonce={nonce} html={html} stageOnly={stageOnly}
+        picking={picking} items={deletedElements} notice={setMessage} save={(row,change)=>{
+          const rest=deletedElements.filter(t=>t.page!==row.page||t.selector!==row.selector);
+          history?.setGroup('canvas-'+crypto.randomUUID());
+          changeDeleted(change?[...rest,change]:rest);
+        }}/>}
+      <details><summary>动态页面示例数据</summary>
+        <p>选择网页读取的数据接口，为它提供一份本地 JSON。预览会重新打开，导出时仍使用原接口。</p>
+        {routes.length?<><label>数据接口<select aria-label="数据接口" value={route||routes[0]} onChange={e=>setRoute(e.target.value)}>{routes.map(r=><option key={r} value={r}>{r}{fixtures[r]?'（已有示例）':''}</option>)}</select></label>
+          <label>选择示例数据文件<input type="file" accept=".json,application/json" onChange={async e=>{
+            const file=e.target.files?.[0],key=route||routes[0];e.target.value='';if(!file)return;
+            try{if(file.size>2*1024*1024)throw Error('请选择 2 MB 以内的示例 JSON。');const data=await file.text();JSON.parse(data);setFixtures(old=>({...old,[key]:data}));setFixtureError('');}
+            catch(err){setFixtureError('读取示例失败：'+String(err));}
+          }}/></label>{fixtures[route||routes[0]]&&<button onClick={()=>setFixtures(old=>{const next={...old};delete next[route||routes[0]];return next;})}>移除此示例</button>}</>:<small>还没有检测到读取请求。可以切换到“页面操作”，打开需要数据的画面。</small>}
+        {fixtureError&&<p role="alert">{fixtureError}</p>}
+      </details>
+      {swapTarget && <button onClick={()=>setSwapTarget(null)}>取消交换</button>}
+      <p role="status">{message}</p>
+      {onDeletedChange && target && (
+        <div>
+          <p>所选元素：{target.label}</p>
+          {localSite && <>
+            {siteImage?<button onClick={()=>setSiteImage()}>恢复此处共用图片</button>:
+              <label><input type="checkbox" checked={replaceShared} onChange={e=>setReplaceShared(e.target.checked)}/>同时替换共用原图的其他位置（已单独换图的除外）</label>}
+            <button onClick={()=>mediaInput.current?.click()}>{replaceShared?'替换共用原图':'仅替换此处图片'}</button>
+          </>}
+          {appearance.svgIcon&&<div className="oci-appearance-fields">
+            <button type="button" onClick={()=>iconInput.current?.click()}>替换图标</button>
+            <input ref={iconInput} hidden type="file" aria-label="替换 SVG 图标" accept={imageFormats} onChange={async e=>{
+              const file=e.currentTarget.files?.[0];e.currentTarget.value='';
+              if(!file)return;
+              try{
+                const f=await replacementFile(file,'image');
+                changeTextStyle({iconImage:f.src});
+                setMessage('图标已替换，原按钮的操作已保留。');
+              }catch(error){setMessage(String(error));}
+            }}/>
+            {appearance.iconImage&&<button type="button" onClick={()=>changeTextStyle({iconImage:''})}>恢复原图标</button>}
+          </div>}
+          {!appearance.svg && !appearance.panorama && <><label><input type="checkbox" aria-label="独立调整大小" checked={!!target.layoutPeers} onChange={e=>frame.current?.contentWindow?.postMessage({kind:'oci-layout',token:nonce.current,page:target.page,selector:target.selector,enabled:e.target.checked},'*')}/>独立调整大小（改变原布局）</label>
+          <small>默认关闭。开启会固定当前布局区域及同层元素的位置和尺寸，破坏原有自动布局和响应式适配，可能出现挤压或重叠；保留按钮原有点击功能。同一区域全部关闭后恢复自动布局规则，已调整的尺寸仍保留。区域内所有元素仍可单独调整。</small></>}
+          <button onClick={()=>frame.current?.contentWindow?.postMessage({kind:'oci-select-parent',token:nonce.current,page:target.page,selector:target.selector},'*')}>选取上层模块</button><small>按住 Shift 点选多个元素后可一起拖动或修改样式；按住 Shift 拖动手柄保持比例。{selectionCount>1?`已选择 ${selectionCount} 个元素，样式控件显示最后选中元素的值。`:""}</small>
+          <details className="oci-appearance"><summary>位置与大小</summary><div className="oci-appearance-fields">
+            {([['x','水平偏移'],['y','垂直偏移'],['width','宽度'],['height','高度']] as const).map(([key,label])=>{
+              const size=key==='width'||key==='height';
+              if(size&&appearance.svgText)return null;
+              const value=target[key]??(key==='width'?target.boxWidth:key==='height'?target.boxHeight:0);
+              const shown=Number.isFinite(value)?String(Math.round(value!*100)/100):'';
+              return <label key={key}>{label}<input type="number" step="any" min={size?1:undefined} aria-label={label} key={target.selector+shown} defaultValue={shown}
+                onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();}} onBlur={e=>{
+                  const n=e.currentTarget.valueAsNumber;if(!Number.isFinite(n)||!e.currentTarget.validity.valid||e.currentTarget.value===shown)return;
+                  const chosen=batch.current.length?batch.current:[target];
+                  const next=chosen.map(t=>({...t,...deletedElements.find(p=>p.page===t.page&&p.selector===t.selector),[key]:n}));
+                  batch.current=next;setTarget(next.at(-1)!);
+                  changeDeleted([...deletedElements.filter(p=>!next.some(t=>p.page===t.page&&p.selector===t.selector)),...next]);
+                }}/></label>;
+            })}
+          </div></details>
+          <div className="oci-appearance-panels">
+          <details className="oci-appearance"><summary>模块外观{selectionCount>1?` · 批量 ${selectionCount} 项`:""}</summary><div className="oci-appearance-fields">
+            <small>可导入图片作为模块背景；图片居中铺满，修改背景色可切回纯色。</small>
+            <label className="oci-background-file">背景图片<input type="file" accept="image/*" aria-label="导入模块背景图片" onChange={async e=>{
+              const input=e.currentTarget,file=input.files?.[0];if(!file)return;
+              try{const awaitBytes=new Uint8Array(await file.arrayBuffer());const content=fileContent(file.name,awaitBytes);if(!content.mime.startsWith('image/'))throw Error('请选择图片文件。');
+                const src=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error('图片读取失败'));reader.readAsDataURL(new Blob([new Uint8Array(content.text?new TextEncoder().encode(content.text):awaitBytes)],{type:content.mime}));});
+                changeTextStyle({backgroundImage:src});setMessage('背景图片已更新，导出时会嵌入课件。');
+              }catch(error){setMessage(String(error));}finally{input.value='';}
+            }}/></label>
+            {([['backgroundColor','背景颜色'],['borderColor','边框颜色']] as const).map(([key,label])=><label key={key}>{label}
+              <input type="color" aria-label={label+'取色'} value={colorHex(appearance[key]||'')} onChange={e=>changeTextStyle({[key]:e.target.value,...(key==='backgroundColor'?{backgroundImage:undefined}:{})})}/>
+              <input aria-label={label+'值'} key={target.selector+(appearance[key]||'')} defaultValue={appearance[key]||''} onBlur={e=>{const v=e.target.value.trim();if(CSS.supports('color',v)&&!/[;{}<>]/.test(v))changeTextStyle({[key]:v,...(key==='backgroundColor'?{backgroundImage:undefined}:{})});else setMessage('请输入有效颜色。');}}/>
+              <button onClick={()=>changeTextStyle({[key]:'transparent',...(key==='backgroundColor'?{backgroundImage:undefined}:{})})}>{label}透明</button>
+            </label>)}
+            {([['borderWidth','边框粗细'],['borderRadius','圆角']] as const).map(([key,label])=><label key={key}>{label}<input aria-label={label} type="number" value={appearance[key]??0} onChange={e=>{const v=Number(e.target.value);if(Number.isFinite(v)&&v>=0)changeTextStyle({[key]:v});}}/></label>)}
+            <button onClick={()=>{const next={...target,textStyle:{...target.textStyle}};delete next.textStyle.backgroundColor;delete next.textStyle.backgroundImage;delete next.textStyle.borderColor;delete next.textStyle.borderWidth;delete next.textStyle.borderRadius;setTarget(next);changeDeleted([...deletedElements.filter(p=>p.page!==target.page||p.selector!==target.selector),next]);}}>恢复原模块外观</button>
+          </div></details>
+          {(target.isText || batch.current.some(p=>p.isText)) && <details className="oci-appearance"><summary>文字外观{selectionCount>1?` · 批量 ${selectionCount} 项`:""}</summary><div className="oci-appearance-fields">
+            <label>字体<FontFamilySelect value={appearance.fontFamily||'sans-serif'} onChange={v=>changeTextStyle({fontFamily:v})}/></label>
+            <small>可输入本机已安装的字体名称；导出后目标设备需具备相应字体。</small>
+            <label>字号<input aria-label="文字字号" type="number" step="1" value={target.fontSize??appearance.fontSize??16} onChange={e=>{const size=Number(e.target.value);if(Number.isFinite(size)&&size>0)changeTextStyle({},size);}}/></label>
+            <label>文字颜色<input aria-label="文字取色" type="color" value={colorHex(appearance.color||'')} onChange={e=>changeTextStyle({color:e.target.value})}/>
+              <input aria-label="文字颜色值" key={target.selector+(appearance.color||'')} defaultValue={appearance.color||''} onBlur={e=>{const v=e.target.value.trim();if(CSS.supports('color',v)&&!/[;{}<>]/.test(v))changeTextStyle({color:v});else setMessage('请输入有效颜色，如 #336699 或 transparent。');}}/>
+              <button onClick={()=>changeTextStyle({color:'transparent'})}>透明文字</button>
+            </label>
+            <label><input type="checkbox" checked={!!appearance.bold} onChange={e=>changeTextStyle({bold:e.target.checked})}/>加粗</label>
+            <label><input type="checkbox" checked={!!appearance.italic} onChange={e=>changeTextStyle({italic:e.target.checked})}/>斜体</label>
+            <label><input type="checkbox" checked={!!appearance.underline} onChange={e=>changeTextStyle({underline:e.target.checked})}/>下划线</label>
+            <button onClick={()=>{const next={...target,textStyle:{...target.textStyle}};delete next.fontSize;delete next.textStyle.fontFamily;delete next.textStyle.color;delete next.textStyle.bold;delete next.textStyle.italic;delete next.textStyle.underline;setTarget(next);changeDeleted([...deletedElements.filter(p=>p.page!==target.page||p.selector!==target.selector),next]);}}>恢复原文字样式</button>
+          </div></details>}
+          </div>
+          <button
+            onClick={() => {
+              changeDeleted([
+                ...deletedElements.filter(
+                  (x) => x.page !== target.page || x.selector !== target.selector,
+                ),
+                { page: target.page, selector: target.selector, label: target.label },
+              ]);
+              setTarget(null);
+              setKeys([]);
+              setSelected('');
+              setMessage('元素已删除，可在已删除元素列表中恢复。删除导航按钮可能影响原网页操作。');
+            }}
+          >
+            删除所选元素
+          </button>
+          <button
+            onClick={() => {
+              setSwapTarget(target);
+              setMessage('请选择同一页面内要交换位置的另一个元素。');
+            }}
+          >
+            与另一元素交换位置
+          </button>
+          <button
+            onClick={() => {
+              const others=deletedElements.filter(x=>x.page!==target.page||x.selector!==target.selector);
+              const next={...target,...savedSite,x:0,y:0};
+              delete next.width;delete next.height;delete next.layoutPeers;delete next.fontSize;
+              setTarget(next);batch.current=[next];
+              changeDeleted(next.textStyle?.localImages?[...others,next]:others);
+            }}
+          >
+            恢复原位置与大小
+          </button>
+        </div>
+      )}
+      {onDeletedChange && deletedElements.length > 0 && (
+        <details open>
+          <summary>已修改元素（{deletedElements.length}）</summary>
+          {deletedElements.map((item, i) => (
+            <div key={item.page + item.selector}>
+              <span>
+                {item.canvasText&&!item.label.startsWith('画布文字')?'画布文字':item.label} · {item.page}
+              </span>
+              <button
+                disabled={stageOnly&&!!item.canvasText} onClick={() => changeDeleted(deletedElements.filter((_, index) => index !== i))}
+              >
+                恢复元素
+              </button>
+            </div>
+          ))}
+        </details>
+      )}
+      {!stageOnly && !!keys.length && !(staged && typeof target?.plainText==='string') && (
+        <label className="oci-selected-content">
+          选中的内容{' '}
+          <select
+            aria-label="选中的内容参数"
+            value={selected}
+            onChange={(e) => setSelected(e.target.value)}
+          >
+            {keys.map((k) => (
+              <option key={k} value={k}>
+                {analysis.parts.find((p) => p.key === k)?.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!part && target && typeof target.plainText==='string' && onDeletedChange && <div>
+        {activeEdit?.lines?<button type="button" onClick={()=>setQuick(activeEdit)}>编辑文字与段落</button>:<label>{appearance.placeholder?'修改输入框提示文字':'修改所选元素文字'}<textarea aria-label="所选元素文字" value={target.plainText} onChange={e=>{
+          const before=target.originalText??target.plainText!;
+          const next={...target,plainText:e.target.value,originalText:before,textEdits:[...(target.textEdits||[]).filter(p=>p.before!==before),{before,after:e.target.value}]};
+          setTarget(next);changeDeleted([...deletedElements.filter(p=>p.page!==target.page||p.selector!==target.selector),next]);
+        }}/></label>}
+        <small>仅修改这一处的显示文字。题目答案与判分规则仍在“题库与数据表”中修改。</small>
+        <button type="button" onClick={()=>{
+          const before=target.originalText??target.plainText!;
+          const next={...target,plainText:before,textEdits:(target.textEdits||[]).filter(p=>p.before!==before)};
+          setTarget(next);changeDeleted([...deletedElements.filter(p=>p.page!==target.page||p.selector!==target.selector),next]);
+        }}>恢复这处原文字</button>
+      </div>}
+      {part && (
+        <div>
+          <p>
+            {part.label} · {part.page}
+          </p>
+          {part.kind === 'image' && mediaPreview?.startsWith('data:image/') && <img alt="选中图片预览" src={mediaPreview} style={{maxWidth:'100%',maxHeight:120,display:'block'}}/>}
+          {part.kind === 'video' && <video controls preload="metadata" src={mediaPreview} style={{width:240,maxHeight:150}} />}
+          {part.kind === 'audio' && <audio controls preload="metadata" src={mediaPreview} />}
+          {part.kind === 'text' ? (
+            <label>
+              {part.script?.valueType === 'number' ? '修改数值（答案索引从0开始）' : '修改文字'}
+              {part.script?.valueType === 'number' ? <input type="number" aria-label="动态数值" value={values[part.key] ?? part.value} onChange={e=>onChange({...values,[part.key]:e.target.value},assets,part.key)}/> :
+              <textarea
+                aria-label="选中文字内容"
+                value={values[part.key] ?? part.value}
+                onChange={(e) =>
+                  onChange({ ...values, [part.key]: e.target.value }, assets, part.key)
+                }
+              />}
+            </label>
+          ) : (
+            <label>
+              {part.kind === 'audio' ? '替换选中音频' : part.kind === 'video' ? '替换选中视频' : '替换选中图片'}
+              <input
+                ref={mediaInput}
+                aria-label={part.kind === 'audio' ? '替换选中音频' : part.kind === 'video' ? '替换选中视频' : '替换选中图片'}
+                type="file"
+                accept={part.kind === 'audio' ? '.mp3,.wav,.ogg,.m4a,.aac,.flac' : part.kind === 'video' ? 'video/mp4,video/webm' : imageFormats}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  try {
+                    const f = await replacementFile(file,part.kind);
+                    if(localSite&&!replaceShared){setSiteImage(f.src);return;}
+                    const id = 'html-edit-' + crypto.randomUUID();
+                    const related=analysis.parts.filter(p=>p.key===part.key||(part.resource&&p.kind===part.kind&&p.resource===part.resource));
+                    onChange({ ...values, ...Object.fromEntries(related.map(p=>[p.key,id])) }, { ...assets, [id]: f.src! }, part.key);
+                    setMessage('素材已替换；即时预览开启时仅更新对应控件，否则点击更新编辑预览。');
+                  } catch (error) {
+                    setMessage(String(error));
+                  }
+                }}
+              />
+            </label>
+          )}
+          <button disabled={localSite&&!replaceShared&&!siteImage}
+            onClick={() => {
+              if(localSite&&!replaceShared){setSiteImage();return;}
+              const next = { ...values };
+              for(const p of analysis.parts)if(p.key===part.key||(part.kind!=='text'&&part.resource&&p.kind===part.kind&&p.resource===part.resource))delete next[p.key];
+              onChange(next, assets, part.key);
+            }}
+          >
+            恢复此项原内容
+          </button>
+        </div>
+      )}
+      <details className="oci-preview-tools"><summary>预览设置</summary>      <button onClick={refresh}>{html ? '更新编辑预览' : '打开编辑预览'}</button>
+      {onExport && <button onClick={onExport}>导出修改后的网页</button>}
+      <label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>即时预览文字和多媒体（不重启网页）</label>
+      <p>即时预览仅更新可定位的显示内容；题库答案、数量等计算规则修改后，请更新编辑预览。导出总是采用全部已保存的修改。</p>
+</details>
+      {stageOnly?<p>如需替换素材、编辑题库或修改源码，请将修改范围切换为“所有阶段”。</p>:<details className="oci-more"><summary>题库、音频与动态内容</summary>      {onCollectionsChange&&<CollectionEditor collections={analysis.collections||[]} values={collectionValues} initial={c=>collectionInitial(analysis,c,values,assets)} onChange={onCollectionsChange}/>}
+
+      <details>
+        <summary>查找动态内容与其他参数（{analysis.parts.filter(p=>p.script).length} 项脚本数据）</summary>
+        <label>搜索内容、数据路径或页面<input aria-label="查找动态内容" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+        <select aria-label="动态内容与其他参数" size={8} value={selected} onChange={e=>{setSelected(e.target.value);setKeys([e.target.value]);setTarget(null);}}>
+          <option value="">请选择需要修改的内容</option>
+          {analysis.parts.filter(p=>!covered(p)).filter(p=>(p.label+' '+p.page+' '+p.value).toLowerCase().includes(search.toLowerCase())).map(p=><option key={p.key} value={p.key}>{p.script?'动态 · ':''}{p.page} · {p.label}</option>)}
+        </select>
+        <p>题库请优先使用“题库与数据表”表单。已整表修改的内容不再在此重复编辑；未识别为数据表的内容仍可逐项修改。</p>
+      </details>
+      {(['image','video'] as const).map(kind=>{
+        const items=analysis.parts.filter(p=>p.kind===kind&&(kind==='video'||p.script)&&!covered(p));
+        return items.length>0&&<details key={kind}>
+          <summary>{kind==='video'?'视频素材':'脚本图片'}（{items.length}）</summary>
+          <p>可直接选取尚未显示的素材。替换后，使用这项素材的画面都会更新。</p>
+          {items.map(p=><button key={p.key} onClick={()=>{setSelected(p.key);setKeys([p.key]);setTarget(null);}}>{p.label} · {p.page}</button>)}
+        </details>;
+      })}
+      {analysis.parts.some(p=>p.kind==='audio') && <details open>
+        <summary>音频素材（含脚本与背景音）</summary>
+        <p>点击下面的音频名称进行试听或替换。脚本中尚未显示的背景音也可以在这里修改。</p>
+        {analysis.parts.filter(p=>p.kind==='audio').map(p=><button key={p.key} onClick={()=>{setSelected(p.key);setKeys([p.key]);setTarget(null);}}>{p.label} · {p.page}</button>)}
+      </details>}
+</details>}
+      </aside>
+    </section>
+  );
+}

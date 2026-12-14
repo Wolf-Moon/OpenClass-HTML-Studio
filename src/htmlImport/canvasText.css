@@ -1,0 +1,52 @@
+.oci-inspector .oci-canvas-list button {
+  width: 100%;
+  display: block;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 4px;
+}
+.oci-inspector .oci-canvas-list button small {
+  margin-right: 8px;
+  color: #506890;
+}
+.oci-canvas-dialog .oci-canvas-value {
+  display: grid;
+  gap: 5px;
+  margin: 12px 0;
+}
+.oci-canvas-dialog .oci-canvas-value input {
+  font: inherit;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 10px;
+  border-radius: 6px;
+  border: 1px solid #aebed7;
+  color: #162f51;
+}
+.oci-canvas-vars,
+.oci-canvas-vars label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.oci-canvas-vars {
+  margin-bottom: 12px;
+}
+.oci-canvas-vars input {
+  width: 16px;
+  height: 16px;
+}
+.oci-canvas-dialog .oci-quick .oci-canvas-example {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 104px;
+  background: #edf2f9;
+  text-shadow: 0 0 1px #334b7080;
+}
+.oci-canvas-dialog button:disabled {
+  opacity: 0.5;
+}

@@ -1,0 +1,164 @@
+.html-import-dialog {
+  width: min(1120px, 95vw);
+  height: 90vh;
+  padding: 0;
+  border: 1px solid #b7c7df;
+  border-radius: 12px;
+  color: #17233d;
+  background: #fff;
+}
+.html-import-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.html-import-head,
+.html-import-footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  background: #edf2fa;
+}
+.html-import-head {
+  justify-content: space-between;
+}
+.html-import-head h2 {
+  margin: 0;
+  font-size: 21px;
+}
+.html-import-head button {
+  font-size: 28px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.html-import-body {
+  overflow: auto;
+  flex: 1;
+  padding: 18px;
+  min-height: 0;
+}
+.html-import-footer {
+  flex-wrap: wrap;
+  border-top: 1px solid #ccd6e5;
+}
+.html-import-footer span {
+  margin-right: auto;
+}
+.html-import-row {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.html-import-body label:not(.html-import-check) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}
+.html-import-dialog .html-import-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+.html-import-dialog input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  margin: 0;
+}
+.html-import-dialog small {
+  display: block;
+  color: #596a84;
+}
+.html-import-parts {
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid #d5dfeb;
+  padding: 10px;
+}
+.html-import-issues code {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.html-import-issues li {
+  padding: 8px;
+  border-bottom: 1px solid #ddd;
+}
+.html-import-body iframe {
+  width: 100%;
+  height: 560px;
+  border: 1px solid #bcc8db;
+}
+.html-import-body [role='alert'] {
+  color: #a12424;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.html-import-body p {
+  line-height: 1.6;
+}
+.html-native-panel {
+  margin-top: 24px;
+  padding: 16px;
+  border: 1px solid #bccbe2;
+  border-radius: 10px;
+  background: #f6f9ff;
+}
+.html-native-panel textarea {
+  width: 100%;
+  min-height: 120px;
+  box-sizing: border-box;
+}
+.html-native-panel fieldset {
+  border: 1px solid #d4dfef;
+  margin: 12px 0;
+}
+.html-native-panel button {
+  margin: 4px;
+}
+.html-native-panel summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+
+.html-visual-editor {
+  padding: 16px;
+  margin: 16px 0;
+  border: 1px solid #c6d5ea;
+  border-radius: 10px;
+  background: #f6f9ff;
+}
+.html-visual-editor textarea {
+  width: 100%;
+  min-height: 90px;
+  box-sizing: border-box;
+}
+.html-visual-editor button {
+  margin: 4px;
+}
+.html-visual-editor iframe {
+  background: white;
+}
+
+.oci-appearance-panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr)); gap:8px; margin:10px 0; align-items:start; }
+.html-visual-editor details.oci-appearance { margin:0; padding:0; border:1px solid #c6d5ea; border-radius:8px; background:white; overflow:hidden; }
+.html-visual-editor .oci-appearance summary { cursor:pointer; padding:8px 12px; font-size:14px; font-weight:600; background:#edf3fb; }
+.oci-appearance-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; padding:10px 12px; }
+.html-import-body .oci-appearance-fields label:not(.html-import-check) { display:flex; flex-direction:row; align-items:center; flex-wrap:wrap; gap:6px; margin:0; font-size:13px; min-width:0; }
+.html-import-body .oci-appearance-fields label:has(input[type=color]),.oci-appearance-fields>small { grid-column:1/-1; }
+.html-import-body .oci-appearance-fields input { width:100px; min-width:0; max-width:100%; padding:4px 6px; font-size:13px; height:30px; }
+.html-import-body .oci-appearance-fields input[type=number] { width:72px; }
+.html-import-body .oci-appearance-fields input[list] { width:140px; }
+.html-import-body .oci-appearance-fields input[type=color] { width:34px; padding:2px; }
+.html-import-body .oci-appearance-fields input[type=checkbox] { width:16px; height:16px; }
+.html-visual-editor .oci-appearance-fields button { width:fit-content; margin:0; padding:4px 8px; font-size:12px; min-height:28px; border:1px solid #bdcce0; border-radius:6px; background:#fff; color:#244369; cursor:pointer; }
+.oci-appearance-fields>small { font-size:11px; line-height:1.4; color:#63768c; }
+
+.oci-data-fields {border:1px solid #dbe3ef;border-radius:8px;padding:8px;margin:8px 0;min-width:0}.oci-data-fields label {display:flex;gap:8px;align-items:center;margin:6px 0}.oci-data-fields textarea {flex:1;min-width:0;resize:vertical}.oci-data-fields select {max-width:100%}.oci-history {display:flex;gap:8px;align-items:center;flex-wrap:wrap}.oci-history small {color:#64748b}
+
+.html-import-body .oci-data-fields>label:not(.html-import-check),.html-import-body .oci-data-editor>label:not(.html-import-check){display:grid;grid-template-columns:90px minmax(0,1fr);align-items:center;gap:8px;text-align:left;font-size:14px;margin:6px 0}
+.html-import-body .oci-data-fields textarea,.html-import-body .oci-data-fields input[type=number],.html-import-body .oci-data-fields label>select{min-width:0;width:100%;max-width:100%;padding:5px 8px;font-size:14px}
+.html-import-body .oci-data-fields>label:has(input[type=checkbox]){display:flex;flex-direction:row;justify-content:flex-start}
+.html-import-body .oci-data-fields legend{font-size:14px}.html-import-body .oci-data-fields button{padding:5px 9px;font-size:13px}

@@ -1,0 +1,29 @@
+{
+  "name": "openclass-html-studio",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc && vite build",
+    "start": "electron .",
+    "package:win": "npm run build && node scripts/package.mjs"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "jszip": "^3.10.2"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.3.4",
+    "@vitejs/plugin-react": "^6.1.2",
+    "electron": "^44.7.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/node": "^26.6.5"
+  },
+  "author": "Tuckson_Moon",
+  "license": "SEE LICENSE IN LICENSE.md"
+}

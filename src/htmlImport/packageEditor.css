@@ -1,0 +1,19 @@
+.ocpkg{height:100dvh;display:grid;grid-template:62px minmax(0,1fr) 64px / clamp(185px,19vw,300px) minmax(0,1fr);background:#f4f7fb;color:#193455}
+.ocpkg>header,.ocpkg>footer{grid-column:1/-1;display:flex;align-items:center;gap:24px;padding:0 22px}
+.ocpkg>header{background:#173253;color:white}.ocpkg>header span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ocpkg>aside{border-right:1px solid #d5dfeb;padding:16px;overflow:auto;background:white;display:flex;flex-direction:column;align-items:stretch;gap:10px}
+.ocpkg h2{font-size:18px;margin:0}.ocpkg>aside button{text-align:left;overflow-wrap:anywhere}.ocpkg>aside small{margin-top:10px}
+.ocpkg select{width:100%;min-width:0;text-overflow:ellipsis}.ocpkg [aria-pressed=true]{background:#234e9d;color:white}
+.ocpkg-page{display:flex;flex-direction:column;gap:10px;padding:14px;min-height:0;min-width:0;overflow:auto}
+.ocpkg-tabs{display:flex;gap:6px}.ocpkg-page iframe,.ocpkg-source{flex:1;min-height:120px;width:100%;border:1px solid #c7d6e9;border-radius:8px;background:white}
+.ocpkg-source{resize:none;font:14px/1.45 Consolas,monospace}.ocpkg-fields{display:flex;align-items:flex-start;gap:14px;padding:12px;background:white;border-radius:8px}
+.ocpkg-fields label{flex:1;min-width:0;display:grid;gap:4px}.ocpkg-fields textarea{resize:vertical;max-height:22vh;width:100%}
+.ocpkg>footer{border-top:1px solid #d5dfeb;background:white;justify-content:flex-end}.ocpkg footer span{margin-right:auto}
+.ocpkg-properties{background:white;padding:7px 12px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}.ocpkg-properties input[type=number]{width:5em}.ocpkg-properties input[type=color]{padding:1px;width:32px}.ocpkg-properties input[type=file]{max-width:190px}
+.ocpkg-warning{background:#fff5de;border:1px solid #e8cc8c;padding:10px;border-radius:8px;font-size:13px;overflow-wrap:anywhere}.ocpkg-warning p{margin:5px 0}.ocpkg-warning label{display:block}
+
+.ocpkg-page .html-visual-editor{display:grid;flex:1;min-height:0;min-width:0;grid-template-columns:minmax(0,1fr) clamp(220px,24vw,330px);grid-template-rows:auto minmax(0,1fr);padding:0;margin:0;gap:10px;background:transparent}
+.ocpkg-page .oci-stage iframe{position:absolute;inset:0;height:100%;width:100%;min-height:0;border:0}
+.ocpkg-page .oci-inspector textarea{min-width:0;width:100%}.ocpkg-page .oci-inspector button{max-width:100%}.ocpkg-page .oci-inspector label{display:flex;align-items:center}
+
+.ocpkg-stage-options{display:grid;gap:9px;padding:12px;background:#edf4ff;border-radius:9px;color:#183f78;min-width:0}.ocpkg-stage-options label{display:grid;gap:4px;font-size:13px;font-weight:600;min-width:0}.ocpkg-stage-options select{background:white;font-weight:400;padding:7px;border:1px solid #bfd0eb;border-radius:6px}.ocpkg .ocpkg-stage-options small{margin:0;line-height:1.55}.ocpkg>aside>*{flex-shrink:0}
