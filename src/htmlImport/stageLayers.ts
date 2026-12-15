@@ -27,7 +27,7 @@ export function replaceLayer(layers:StageLayer[],rule:StageRule,common:any[],ele
       if(!base||Number.isFinite(base.x))edits.push({...patch,hidden:true});
       continue;
     }
-    for(const k of ['x','y','fontSize','width','height','layoutPeers']){
+    for(const k of ['x','y','fontSize','width','height','layoutPeers','layer']){
       if(e[k]!==undefined&&JSON.stringify(e[k])!==JSON.stringify(base?.[k]??(['x','y'].includes(k)?0:undefined)))patch[k]=e[k];
     }
     const style=Object.fromEntries(Object.entries(e.textStyle??{}).filter(([k,v])=>v!==undefined&&v!==base?.textStyle?.[k]));

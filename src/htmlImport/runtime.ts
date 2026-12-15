@@ -399,8 +399,11 @@ export function importedPageRuntime(
       }
       return;
     }
-    if(e.source===parent && config.previewToken && ['oci-select-parent','oci-layout'].includes(e.data?.kind) && e.data.token===config.previewToken){
+    if(e.source===parent && config.previewToken && ['oci-select-parent','oci-layout','oci-layers'].includes(e.data?.kind) && e.data.token===config.previewToken){
       frame.contentWindow?.postMessage({...e.data,token},'*');return;
+    }
+    if(e.source===frame.contentWindow && config.previewToken && e.data?.kind==='oci-layer-list' && e.data.token===token){
+      parent.postMessage({...e.data,token:config.previewToken},'*');return;
     }
     if(e.source===parent && config.previewToken && e.data?.kind==='oci-live-values' && e.data.token===config.previewToken) {
       const next=e.data.values || {}, nextImages=e.data.images || {};
@@ -487,6 +490,7 @@ export function importedPageRuntime(
                   ...(Number.isFinite(target.width) && target.width > 0 ? {width:target.width} : {}),
                   ...(Number.isFinite(target.height) && target.height > 0 ? {height:target.height} : {}),
                   ...(Number.isFinite(target.fontSize) && target.fontSize > 0 ? {fontSize:target.fontSize} : {}),
+                  ...(Number.isInteger(target.layer?.z)?{layer:{z:target.layer.z,relative:target.layer.relative===true}}:{}),
                   isText: target.isText === true,
                   ...(typeof target.plainText==='string'&&target.plainText.length<=10000?{plainText:target.plainText}:{}),
                   ...(typeof target.originalText==='string'&&target.originalText.length<=10000?{originalText:target.originalText}:{}),
@@ -598,7 +602,16 @@ export function editStyles(settings:any){
     if(!p.canvasText&&typeof color==='string'&&color.length<=200&&!/[;{}<>]/.test(color)&&CSS.supports('color',color))
       svgColors+=p.selector+':is(text,tspan,textPath){fill:'+color+'!important;}';
   }
-  return layoutCSS+rules+svgColors;
+  // Apply after layout snapshots. Never change DOM order: selectors, scripts and
+  // keyboard navigation all depend on the original sibling order.
+  let layers='';
+  for(const p of settings.deletedElements||[]){
+    if(!p.canvasText && Number.isInteger(p.layer?.z)){
+      const relative=p.layer.relative===true && !frozen.get(p.selector)?.parent;
+      layers+=p.selector+'{'+(relative?'position:relative!important;inset:auto!important;':'')+'z-index:'+p.layer.z+'!important;}';
+    }
+  }
+  return layoutCSS+rules+svgColors+layers;
 }
 export function directTextEdits(settings:any){
 
@@ -952,8 +965,33 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
   updateDeleted();
   window.addEventListener('message', (e) => {
     if (e.data?.token !== settings.token) return;
-    if (e.source === parent && ['oci-pick-mode', 'oci-delete', 'oci-live-values', 'oci-select-parent', 'oci-layout'].includes(e.data.kind))
+    if (e.source === parent && ['oci-pick-mode', 'oci-delete', 'oci-live-values', 'oci-select-parent', 'oci-layout','oci-layers'].includes(e.data.kind))
       document.querySelectorAll('iframe').forEach((f) => f.contentWindow?.postMessage(e.data, '*'));
+    if(e.source===parent && e.data.kind==='oci-layers' && e.data.page===settings.page && picking){
+      let node:Element|null;
+      try{node=document.querySelector(e.data.selector);}catch{return;}
+      if(!node || node===document.body || !node.parentElement)return;
+      const container=node.parentElement;
+      const flexGrid=/flex|grid/.test(getComputedStyle(container).display);
+      const peers=[];
+      for(const child of Array.from(container.children)){
+        if(child.hasAttribute('data-oci-editor') || !(child instanceof HTMLElement || child instanceof SVGSVGElement))continue;
+        const cs=getComputedStyle(child);
+        if(!child.getClientRects().length || cs.visibility!=='visible')continue;
+        const selector=selectorFor(child);
+        if(!selector || selector.length>=4096)continue;
+        if(e.data.pick===selector){pickElement(child,false,false,true);return;}
+        const relative=cs.position==='static' && !flexGrid;
+        const z=relative?0:Number(cs.zIndex)||0;
+        const raised=cs.position!=='static'||cs.transform!=='none'||cs.translate!=='none'||Number(cs.opacity)<1||cs.filter!=='none'||cs.isolation==='isolate'||(!relative&&cs.zIndex!=='auto');
+        const name=child.getAttribute('aria-label')||child.getAttribute('alt')||child.getAttribute('title')||child.textContent?.trim()||child.localName;
+        peers.push({selector,label:(name.slice(0,42)+(child.id?' · #'+child.id:'')).slice(0,100),z,relative,raised,order:flexGrid?Number(cs.order):0});
+      }
+      if(e.data.pick)return;
+      peers.sort((a,b)=>a.order-b.order);
+      parent.postMessage({kind:'oci-layer-list',token:settings.token,id:e.data.id,peers},'*');
+      return;
+    }
     if(e.source===parent && e.data.kind==='oci-layout' && e.data.page===settings.page && picking){
       let node:HTMLElement|null=null;try{node=document.querySelector(e.data.selector);}catch{return;}
       if(!(node instanceof HTMLElement)||node!==selectedNode)return;
@@ -999,7 +1037,7 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
       apply();applyLive();
     }
     if (
-      ['oci-pick', 'oci-move', 'oci-resize', 'oci-history','oci-canvas'].includes(e.data.kind) &&
+      ['oci-pick', 'oci-move', 'oci-resize', 'oci-history','oci-canvas','oci-layer-list'].includes(e.data.kind) &&
       Array.from(document.querySelectorAll('iframe')).some((f) => f.contentWindow === e.source)
     ) {
       parent.postMessage(e.data, '*');
@@ -1075,6 +1113,7 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
       top: rect.top,
       boxWidth:box.width,boxHeight:box.height,inline:edit?.inline??(n instanceof HTMLElement&&computed.display==='inline'),baseTranslate:edit?.baseTranslate??computed.translate,
       ...(edit?.layoutPeers ? {layoutPeers:edit.layoutPeers} : {}),
+      ...(edit?.layer ? {layer:edit.layer} : {}),
       ...(edit?.width ? {width:edit.width} : {}),
       ...(edit?.height ? {height:edit.height} : {}),
       ...(edit?.fontSize ? {fontSize:edit.fontSize} : {}),
@@ -1326,8 +1365,8 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
     }
     pickElement(hit,false,true);
   },true);
-  function pickElement(n:Element,additive:boolean,edit=false){
-      n=pickOwner(n);
+  function pickElement(n:Element,additive:boolean,edit=false,exact=false){
+      if(!exact)n=pickOwner(n);
       if(n.closest('[data-oci-editor]'))return;
       if(!additive)selectedNodes.clear();
       if(additive&&selectedNodes.has(n))selectedNodes.delete(n);else selectedNodes.add(n);

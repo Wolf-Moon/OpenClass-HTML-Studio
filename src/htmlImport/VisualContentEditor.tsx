@@ -1,4 +1,5 @@
 import {CanvasTextTools} from './CanvasTextTools';
+import {layerCommands,moveLayers,readPeers,type LayerCommand,type LayerEdit,type LayerPeer} from './layerOrder';
 import type {CanvasRule} from './canvasText';
 import {QuickTextEditor,type TextEdit} from './QuickTextEditor';
 import {collectionInitial} from './collectionValues';
@@ -49,6 +50,7 @@ export function VisualContentEditor({
   stageOnly?:boolean;
   staged?:boolean;
   deletedElements?: {
+    layer?:LayerEdit;
     page: string;
     selector: string;
     label: string;
@@ -71,6 +73,7 @@ export function VisualContentEditor({
   }[];
   onDeletedChange?: (
     items: {
+      layer?:LayerEdit;
       page: string;
       selector: string;
       label: string;
@@ -128,6 +131,7 @@ export function VisualContentEditor({
   const [picking, setPicking] = useState(true),
     [message, setMessage] = useState('');
   const [target, setTarget] = useState<{
+    layer?:LayerEdit;
     page: string;
     selector: string;
     label: string;
@@ -209,6 +213,52 @@ export function VisualContentEditor({
     ? siteImage || assets[values[part.key]] || (part.resource ? analysis.source.files[part.resource]?.src : undefined)
     : undefined;
   const appearance = {...target?.textAppearance, ...target?.textStyle};
+  const [peers,setPeers]=useState<LayerPeer[]>([]);
+  const layerRequest=useRef(0);
+  useEffect(()=>setPeers([]),[target?.page,target?.selector,picking]);
+  useEffect(()=>{
+    if(!target||!picking||!onDeletedChange||target.selector==='body')return;
+    const id=++layerRequest.current;
+    const receive=(e:MessageEvent)=>{
+      if(e.source!==frame.current?.contentWindow||e.data?.kind!=='oci-layer-list'||
+        e.data.token!==nonce.current||e.data.id!==id)return;
+      setPeers(readPeers(e.data.peers));
+    };
+    window.addEventListener('message',receive);
+    frame.current?.contentWindow?.postMessage({kind:'oci-layers',id,token:nonce.current,
+      page:target.page,selector:target.selector},'*');
+    return ()=>window.removeEventListener('message',receive);
+  },[target?.page,target?.selector,picking,deletedElements]);
+  const chosenLayers=new Set(batch.current.filter(p=>p.page===target?.page).map(p=>p.selector));
+  const peerKeys=new Set(peers.map(p=>p.selector));
+  const sameGroup=chosenLayers.size===selectionCount && [...chosenLayers].every(k=>peerKeys.has(k));
+  const canRaise=peers.some((p,i)=>chosenLayers.has(p.selector)&&i+1<peers.length&&!chosenLayers.has(peers[i+1].selector));
+  const canLower=peers.some((p,i)=>chosenLayers.has(p.selector)&&i>0&&!chosenLayers.has(peers[i-1].selector));
+  const reorder=(command:LayerCommand|'reset')=>{
+    if(!target||!sameGroup)return;
+    const edits=new Map(deletedElements.filter(e=>e.page===target.page).map(e=>[e.selector,e]));
+    const changes=command==='reset'?null:moveLayers(peers,chosenLayers,command);
+    const updated=new Map<string,LayerEdit|undefined>();
+    for(const peer of peers){
+      const layer=changes?.get(peer.selector);
+      if(changes&&!layer)continue;
+      const saved=edits.get(peer.selector);
+      if(!layer&&!saved?.layer)continue;
+      const edit=saved?{...saved}:{page:target.page,selector:peer.selector,label:peer.label,x:0,y:0};
+      if(layer){
+        edit.layer={...layer,relative:saved?.layer?.relative||layer.relative};
+      }else delete edit.layer;
+      updated.set(peer.selector,edit.layer);
+      if(!layer&&Object.keys(edit).every(k=>['page','selector','label','x','y'].includes(k))&&!edit.x&&!edit.y)edits.delete(peer.selector);
+      else edits.set(peer.selector,edit);
+    }
+    if(!updated.size)return;
+    const sync=<T extends {selector:string;layer?:LayerEdit}>(p:T)=>updated.has(p.selector)?{...p,layer:updated.get(p.selector)}:p;
+    batch.current=batch.current.map(sync);
+    setTarget(sync(target));
+    changeDeleted([...deletedElements.filter(e=>e.page!==target.page),...edits.values()]);
+    setMessage(command==='reset'?'已恢复本组的原始图层顺序。':'已调整同级元素的遮挡顺序，保存和导出时保留。');
+  };
   const changeTextStyle = (style:TextStyle, fontSize?:number) => {
     if(!target)return;
     const chosen=batch.current.length?batch.current:[target];
@@ -445,6 +495,22 @@ export function VisualContentEditor({
       {onDeletedChange && target && (
         <div>
           <p>所选元素：{target.label}</p>
+          {picking && target.selector!=='body' && <section className="oci-layers" aria-label="图层顺序">
+            <strong>图层顺序</strong>
+            {peerKeys.has(target.selector)&&peers.length>1 ? <>
+              <select aria-label="同级元素（从上到下）" value={target.selector}
+                onChange={e=>frame.current?.contentWindow?.postMessage({kind:'oci-layers',token:nonce.current,
+                  page:target.page,selector:target.selector,pick:e.target.value},'*')}>
+                {peers.slice().reverse().map((p,i)=><option key={p.selector} value={p.selector}>{peers.length-i} · {p.label}</option>)}
+              </select>
+              <div>{(Object.keys(layerCommands) as LayerCommand[]).map(c=>
+                <button type="button" key={c} disabled={!sameGroup||((c==='front'||c==='up')?!canRaise:!canLower)}
+                  onClick={()=>reorder(c)}>{layerCommands[c]}</button>)}</div>
+              <small>{sameGroup?'列表从上到下排列，可选中被遮挡的元素。跨模块请先选取上层模块。':'多选调整图层时，请选择同一模块下的元素。'}</small>
+              {!stageOnly&&deletedElements.some(e=>e.page===target.page&&peerKeys.has(e.selector)&&e.layer)&&
+                <button type="button" disabled={!sameGroup} onClick={()=>reorder('reset')}>恢复本组图层顺序</button>}
+            </>:<small>当前没有可调序的同级元素。请选取上层模块后再试。</small>}
+          </section>}
           {localSite && <>
             {siteImage?<button onClick={()=>setSiteImage()}>恢复此处共用图片</button>:
               <label><input type="checkbox" checked={replaceShared} onChange={e=>setReplaceShared(e.target.checked)}/>同时替换共用原图的其他位置（已单独换图的除外）</label>}
@@ -544,7 +610,7 @@ export function VisualContentEditor({
               const next={...target,...savedSite,x:0,y:0};
               delete next.width;delete next.height;delete next.layoutPeers;delete next.fontSize;
               setTarget(next);batch.current=[next];
-              changeDeleted(next.textStyle?.localImages?[...others,next]:others);
+              changeDeleted(next.layer||next.textStyle||next.textEdits?.length?[...others,next]:others);
             }}
           >
             恢复原位置与大小

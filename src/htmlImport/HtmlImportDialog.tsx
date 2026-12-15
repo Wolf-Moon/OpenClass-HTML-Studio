@@ -218,7 +218,7 @@ export function HtmlImportDialog() {
   if(coursePackage)return <PackageEditor pkg={coursePackage} download={download} onClose={()=>setCoursePackage(undefined)}/>;
   return (
     <main className={mode==='fidelity'?"html-import-dialog fidelity-workspace":"html-import-dialog"}>
-      <header className="html-import-head"><div><small>独立网页编辑器 · V0.4.0</small><h1>OpenClass HTML Studio</h1></div><span>{source ? name : "打开 → 预览与编辑 → 导出"}</span></header>
+      <header className="html-import-head"><div><small>独立网页编辑器 · V0.4.1</small><h1>OpenClass HTML Studio</h1></div><span>{source ? name : "打开 → 预览与编辑 → 导出"}</span></header>
       {mode==='fidelity'&&<nav className="oci-nav" aria-label="工作区">{[['open','打开课件'],['edit','预览与编辑'],['resources','资源与导出']].map(([id,label],n)=><button key={id} aria-current={workspace===id?'page':undefined} onClick={()=>setWorkspace(id)}><span>0{n+1}</span>{label}</button>)}</nav>}
       <div className="html-import-body" data-workspace={mode==='fidelity'?workspace:undefined}>
         {mode==='fidelity'&&!analysis&&workspace!=='open'&&<div className="oci-empty"><h2>先打开一份课件</h2><p>支持 HTML、网页 ZIP 或网页文件夹。</p><button onClick={()=>setWorkspace('open')}>打开课件</button></div>}
