@@ -10,6 +10,7 @@ main.fidelity-workspace{width:100%!important;height:100dvh!important;border-radi
 .oci-nav button span{font-size:11px;opacity:.65}.oci-nav button[aria-current=page]{background:#245ae8;color:white;box-shadow:0 4px 12px #245ae825}
 .fidelity-workspace button,.fidelity-workspace input,.fidelity-workspace select,.fidelity-workspace textarea{font:inherit;box-sizing:border-box;max-width:100%}
 .fidelity-workspace button{border-radius:7px;cursor:pointer}.fidelity-workspace button:focus-visible{outline:3px solid #7da9ff;outline-offset:2px}
+.fidelity-workspace .oci-mode button:focus-visible{outline:1px dashed currentColor;outline-offset:-5px}
 .fidelity-workspace [data-workspace=edit]{overflow:hidden}
 .fidelity-workspace [data-workspace=edit]>.oci-open-section,.fidelity-workspace [data-workspace=edit] .oci-resources-section,.fidelity-workspace [data-workspace=edit] .html-import-summary,.fidelity-workspace [data-workspace=edit] .oci-extra-section{display:none}
 .fidelity-workspace [data-workspace=open] .oci-resources-section,.fidelity-workspace [data-workspace=open] .oci-edit-section,.fidelity-workspace [data-workspace=open] .html-import-summary,.fidelity-workspace [data-workspace=open] .oci-extra-section{display:none}
@@ -29,7 +30,8 @@ main.fidelity-workspace{width:100%!important;height:100dvh!important;border-radi
 .fidelity-workspace .html-import-issues li{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,240px);gap:8px;padding:10px 14px;border-bottom:1px solid #e1e8f1;align-items:center}.html-import-issues li.selected{background:#edf4ff}.oci-resource-name{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:0;background:transparent;padding:6px;font-weight:600}
 .oci-resource-detail{grid-column:1/-1;min-width:0;padding:12px;background:#f6f9fe;border-radius:8px}.oci-resource-detail[hidden]{display:none}.oci-resource-detail code{display:block;overflow-wrap:anywhere;font-size:12px;max-height:80px;overflow:auto}.oci-resource-detail small{display:block}.oci-resource-detail img{width:120px;height:90px;object-fit:contain}
 .fidelity-workspace .html-import-summary{background:white;border:1px solid #d4dfef;border-radius:12px;padding:16px;margin-top:16px}.fidelity-workspace [role=alert]{position:relative;max-height:120px;overflow:auto;background:#fff1f1;padding:10px}
-@media(max-width:1100px){.fidelity-workspace{grid-template-columns:122px minmax(0,1fr)}.fidelity-workspace .html-visual-editor{grid-template-columns:minmax(0,1fr) 280px}.oci-nav button{font-size:13px}.oci-toolbar small{font-size:11px}.fidelity-workspace .html-import-body{padding:10px}}
+@media(max-width:1100px){.fidelity-workspace{grid-template-columns:122px minmax(0,1fr)}.fidelity-workspace .html-visual-editor{grid-template-columns:minmax(0,1fr) 280px}.oci-nav button{font-size:13px}.oci-toolbar small{font-size:11px;flex:1 1 155px;line-height:1.45}
+.oci-toolbar .oci-mode button{white-space:nowrap;padding:8px 13px!important}.fidelity-workspace .html-import-body{padding:10px}}
 @media(max-width:760px){.fidelity-workspace{grid-template-columns:90px minmax(0,1fr)}.oci-nav button{flex-direction:column;padding:10px 4px}.fidelity-workspace [data-workspace=edit]{overflow:auto}.fidelity-workspace .html-visual-editor{grid-template-columns:minmax(0,1fr);height:auto;grid-template-rows:auto 45vh auto}.oci-inspector{grid-column:1;grid-row:3;max-height:60vh}.oci-resource-stats{gap:6px}.oci-resource-stats>div{padding:8px}.fidelity-workspace .html-import-issues li{grid-template-columns:minmax(0,1fr)}}
 
 .oci-final-preview{position:fixed;inset:6vh 4vw;z-index:10000;background:white;box-shadow:0 0 0 100vmax #10243b99;display:flex;flex-direction:column;border-radius:12px;overflow:hidden}.oci-final-preview header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;background:#173858;color:white}.fidelity-workspace .oci-final-preview iframe{flex:1;min-height:0;width:100%;height:100%;border:0}
@@ -58,3 +60,5 @@ dialog.fidelity-workspace .html-import-head{background:#173858!important;color:w
 .oci-inspector .oci-layers>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
 .oci-inspector .oci-layers button{min-width:0;margin:0;padding:6px 3px}
 .oci-inspector .oci-layers small{color:#536980;line-height:1.5}
+.oci-inspector .oci-layers .oci-lift{display:flex;align-items:center;gap:6px;margin:3px 0 0;padding-top:9px;border-top:1px solid #dbe3ef;font-weight:600}
+.oci-inspector .oci-layers .oci-lift input{width:auto;flex:none;margin:0}

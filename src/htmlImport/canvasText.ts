@@ -414,7 +414,7 @@ export function installCanvasText(options: {
   window.addEventListener('message', (e) => {
     if (e.source !== parent || e.data?.token !== token) return;
     if (e.data.kind === 'oci-pick-mode') {
-      picking = !!e.data.enabled;
+      picking = !!e.data.enabled && !e.data.marquee;
       if (!picking) clearHover();
       schedule();
     }

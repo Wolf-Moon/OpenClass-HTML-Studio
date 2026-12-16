@@ -1,4 +1,6 @@
 export type LayerEdit = {z:number;relative:boolean};
+export type LayerLift = {levels:number;prior?:LayerEdit};
+export type LayerDestination = {levels:number;label:string};
 export type LayerPeer = LayerEdit & {selector:string;label:string;raised:boolean;rank:number};
 export const layerCommands = {front:'置顶',up:'上移一层',down:'下移一层',back:'置底'};
 export type LayerCommand = keyof typeof layerCommands;

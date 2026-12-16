@@ -4,13 +4,16 @@
 
 比如，AI 做好了一份地形辨认小游戏。你可以先玩到第二关，换成本地山丘的照片，改掉弹窗里的提示，再到题库里调整正确答案。最后把修改后的网页带到教室，用浏览器打开。
 
-**公开预览版 · 0.4.1 · Windows 64 位便携版**
+**公开预览版 · 0.5.0 · Windows 64 位便携版**
 
-[国内下载 ZIP（CNB）](https://cnb.cool/Haigetsuwang/OpenClass-HTML-Studio/-/releases/download/v0.4.1/OpenClass-HTML-Studio-0.4.1-win-x64.zip) · [GitHub 下载 ZIP](https://github.com/Wolf-Moon/OpenClass-HTML-Studio/releases/download/v0.4.1/OpenClass-HTML-Studio-0.4.1-win-x64.zip) · [使用指南](GUIDE.md)
+[国内下载 ZIP（CNB）](https://cnb.cool/Haigetsuwang/OpenClass-HTML-Studio/-/releases/download/v0.5.0/OpenClass-HTML-Studio-0.5.0-win-x64.zip) · [GitHub 下载 ZIP](https://github.com/Wolf-Moon/OpenClass-HTML-Studio/releases/download/v0.5.0/OpenClass-HTML-Studio-0.5.0-win-x64.zip) · [使用指南](GUIDE.md)
 
-下载 `OpenClass-HTML-Studio-0.4.1-win-x64.zip`（约 158 MB），**完整解压**，双击 `OpenClass HTML Studio.exe`。请保留同目录下的文件和文件夹。若解压后只有源码、找不到程序，请改用上面的便携版链接。
+下载 `OpenClass-HTML-Studio-0.5.0-win-x64.zip`（约 158 MB），**完整解压**，双击 `OpenClass HTML Studio.exe`。请保留同目录下的文件和文件夹。若解压后只有源码、找不到程序，请改用上面的便携版链接。
 
-**0.4.1 新增图层顺序。** 图片挡住文字时，先在「选取元素」模式点击图片，再从右侧「图层顺序」列表选中被挡住的文字，点「置顶」。按住 Shift 可以一起调整多个同级元素。跨模块时，请先点「选取上层模块」选中整张卡片。详见 [调整前后遮挡](GUIDE.md#调整前后遮挡)。
+**0.5.0 新增整组变换和内嵌资源导出。**
+
+- [框选多项一起调整](GUIDE.md#整组变换和调层)。在「预览与编辑」完整框住多个元素，拖方形手柄拉伸，拖圆形手柄旋转。右侧「图层顺序」可以整组调层。缩放网格时，内部图标保留原来的排列。
+- [查看和下载素材](GUIDE.md#下载内嵌资源)。打开「资源与导出 → 内嵌资源」，点击图片缩略图看大图、试听音频或预览视频，再选择单独下载或打包。部分[合成背景音乐](GUIDE.md#合成背景音乐)也能试听和替换。
 
 ## 手里有什么文件，就从哪里开始
 

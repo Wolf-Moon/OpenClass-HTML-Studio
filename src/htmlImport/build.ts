@@ -84,7 +84,13 @@ function buildImportedContent(
       max: 120,
     },
   );
-  if(options.prepareMedia){for(const file of Object.values(files))if(file.src)file.src=options.prepareMedia(file.src);for(const key of Object.keys(imageAssets))imageAssets[key]=options.prepareMedia(imageAssets[key]);for(const key of Object.keys(parameterAssets))parameterAssets[key]=options.prepareMedia(parameterAssets[key]);}
+  if(options.prepareMedia){
+    // Raw audio dictionaries require base64 bytes, not a temporary preview URL.
+    const raw=new Set(a.parts.filter(p=>p.script?.rawMime).map(p=>parameterValues[p.key]));
+    for(const file of Object.values(files))if(file.src)file.src=options.prepareMedia(file.src);
+    for(const key of Object.keys(imageAssets))imageAssets[key]=options.prepareMedia(imageAssets[key]);
+    for(const key of Object.keys(parameterAssets))if(!raw.has(key))parameterAssets[key]=options.prepareMedia(parameterAssets[key]);
+  }
   const payload = {
     files,
     ...((options.previewToken||options.deletedElements?.some(item=>item.canvasText))?{canvasRuntime:installCanvasText.toString()}:{}),

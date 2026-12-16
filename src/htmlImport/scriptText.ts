@@ -184,10 +184,23 @@ export function scriptVideoFields(source:string) {
  return result;
 }
 
+// JSON audio banks often store only the bytes consumed by atob(). A long
+// string alone isn't evidence of audio. Check the codec signature too.
+export function rawAudioMime(value:string){
+  if(value.length<64||value.length%4||!/^(?:SUQz|\/[+/]|UklG|T2dn|Zkxh)/.test(value)||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(value))return;
+  const h=atob(value.slice(0,64));
+  if(h.startsWith('RIFF')&&h.slice(8,12)==='WAVE')return 'audio/wav';
+  if(h.startsWith('fLaC'))return 'audio/flac';
+  if(h.startsWith('OggS')&&/OpusHead|vorbis/.test(h))return 'audio/ogg';
+  if(h.startsWith('ID3'))return 'audio/mpeg';
+  const b=h.charCodeAt(1),c=h.charCodeAt(2);
+  if(h.charCodeAt(0)===255 && [0xfa,0xf2,0xe2].includes(b&254) && (c>>4)>0 && (c>>4)<15 && (c&12)!==12)return 'audio/mpeg';
+}
 /** Literal audio sources only; never execute the imported script. */
-export function scriptAudioFields(source:string) {
+export function scriptAudioFields(source:string,json=false) {
  const ts=tokens(source);
- const result:{start:number;end:number;src:string;path:string}[]=[];
+ const result:{start:number;end:number;src:string;path:string;rawMime?:string}[]=[];
  for(let i=0;i<ts.length;i++){
   const t=ts[i];
   if(typeof t.value!=='string'||ts[i-1]?.raw==='+'||ts[i+1]?.raw===':'|| (ts[i-1]?.raw==='['&&/[\w\]\)]$/.test(ts[i-2]?.raw||'')))continue;
@@ -195,6 +208,12 @@ export function scriptAudioFields(source:string) {
   while(ts[j+1]?.raw==='+'&&typeof ts[j+2]?.value==='string'){value+=ts[j+2].value;end=ts[j+2].end;j+=2;}
   if(ts[j+1]?.raw==='+')continue; // Do not replace a fragment of a dynamic expression.
   const constructor=ts[i-1]?.raw==='('&&ts[i-2]?.raw==='Audio'&&ts[i-3]?.raw==='new';
+  const rawMime=json&&rawAudioMime(value);
+  if(rawMime){
+    const path=ts[i-1]?.raw===':'?String(ts[i-2]?.value||'').slice(0,100):'音频-'+(result.length+1);
+    result.push({start:t.start,end,src:'data:'+rawMime+';base64,'+value,path,rawMime});
+    continue;
+  }
   if(/^data:audio\/(mpeg|mp3|wav|x-wav|ogg|mp4|aac|flac);base64,[A-Za-z0-9+/]+=*$/i.test(value)||
     (value.length>0&&value.length<2048&&!/[\r\n<>]/.test(value)&&(/\.(mp3|wav|ogg|m4a|aac|flac)(?:[?#].*)?$/i.test(value)||(constructor&&!/^(?:javascript|blob):/i.test(value)))))
     result.push({start:t.start,end,src:value,path:'audio@'+t.start});

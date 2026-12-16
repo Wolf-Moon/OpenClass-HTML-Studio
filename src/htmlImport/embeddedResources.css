@@ -1,0 +1,28 @@
+.oci-resource-tabs{display:flex;gap:6px;border-bottom:1px solid #cfdaec;margin-bottom:14px}
+.fidelity-workspace .oci-resource-tabs button{border:0;border-radius:6px 6px 0 0;background:transparent;padding:10px 18px;color:#405779}
+.fidelity-workspace .oci-resource-tabs button[aria-selected=true]{color:#164bc0;background:#e5eeff;box-shadow:inset 0 -3px #245ae8;font-weight:600}
+.fidelity-workspace [data-embedded="true"]>.oci-resources-section,.fidelity-workspace [data-embedded="true"]>.oci-extra-section,.fidelity-workspace [data-embedded="true"]>.html-import-summary{display:none!important}
+.oci-embedded{padding:18px;background:white;border:1px solid #dae3f0;border-radius:12px;min-width:0}
+.oci-embedded h2{font-size:19px;margin:0}.oci-embedded p,.oci-embedded small{color:#526783;font-size:13px;line-height:1.6}
+.oci-embedded-actions,.oci-embedded-selection{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.oci-embedded-actions input[type=search]{flex:1;min-width:160px}
+.oci-embedded-actions select,.oci-embedded-actions input[type=search]{padding:9px 12px;border:1px solid #c7d6ed;border-radius:7px;width:auto}
+.oci-embedded-selection span{flex:1;color:#185ca8;font-size:13px}
+.oci-embedded ul{margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(410px,100%),1fr));gap:9px}
+.oci-embedded li{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;padding:10px 12px;background:#f9fbff;border:1px solid #dae3f0;border-radius:9px}
+.fidelity-workspace .oci-embedded label{display:flex!important;flex-direction:row!important;align-items:center!important;gap:10px;margin:0;text-align:left}
+.oci-embedded li label{flex:1;min-width:0;cursor:pointer}
+.oci-embedded input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:#245ae8}
+.oci-embedded li label>span:last-child{min-width:0;flex:1}
+.oci-embedded li small,.oci-embedded li strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.oci-embedded li button,.oci-embedded-selection button{font-size:13px;padding:6px 10px}
+.oci-embedded li>div{width:100%}.oci-embedded audio,.oci-embedded video{width:100%;max-height:250px;display:block}
+.fidelity-workspace .oci-embedded li .oci-picture-button{flex:none;display:flex;padding:0;border:0;background:transparent;cursor:zoom-in;border-radius:7px}
+.oci-picture-button:hover{outline:2px solid #245ae8}
+.oci-embedded dialog.oci-image-preview{width:min(1040px,90vw);max-width:94vw;height:min(800px,85vh);max-height:92vh;padding:0;margin:auto;border:0;border-radius:12px;overflow:hidden;background:white;box-shadow:0 14px 60px #0b18394d}
+.oci-image-preview::backdrop{background:rgba(12,24,45,.64)}
+.oci-embedded .oci-image-preview[open]{display:flex;flex-direction:column}
+.oci-image-preview>header{display:flex;align-items:center;gap:12px;padding:12px 18px;flex-wrap:wrap}
+.oci-image-preview>header strong{flex:1;min-width:90px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.oci-image-preview>div{display:grid;place-items:center;flex:1;min-height:0;grid-template:100% / 100%;padding:12px;background:repeating-conic-gradient(#edf0f5 0 25%,#fff 0 50%) 0/24px 24px}
+.oci-image-preview>div img{display:block;width:100%;height:100%;object-fit:contain;min-height:0;min-width:0}

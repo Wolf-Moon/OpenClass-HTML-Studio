@@ -17,6 +17,7 @@ export function importedPageRuntime(
     stack: string[] = [];
   let current = config.entry,
     picking = !!config.previewToken,
+    marquee = false,
     token = '',
     values = { ...config.defaults, ...config.previewValues },
     images: Record<string, string> = config.previewImages || {};
@@ -90,7 +91,7 @@ export function importedPageRuntime(
       }
       return v;
     };
-    const patches:{start:number;end:number;value:unknown}[]=collections.map((c:any)=>({start:c.start,end:c.end,value:mediaData(c.value)}));
+    const patches:{start:number;end:number;value:unknown;music?:"start"|"pause"}[]=collections.map((c:any)=>({start:c.start,end:c.end,value:mediaData(c.value)}));
     const edits = config.parts
       .filter(
         (p: any) => p.page === page && p.script?.index === index && !(p.resource && files[p.resource]?.external) && config.enabled.includes(p.key) && !collections.some((c:any)=>p.script.start>=c.start&&p.script.end<=c.end),
@@ -105,9 +106,25 @@ export function importedPageRuntime(
       const bindMedia=!packageConfig && p.kind!=='text' && (config.previewToken || localKeys.has(p.key) || localSources.has(images[values[p.key]]) || p.kind!=='image');
       if (typeof values[p.key] === 'string' && (values[p.key] !== config.defaults[p.key] ||
           (bindMedia && images[String(values[p.key])]))) {
+        if(p.script.score){
+          // Only replace a recognised score when a new file was selected.
+          // With no override the original graph and timer run unmodified.
+          const audio=images[String(values[p.key])];
+          if(!audio||!/^((data:audio\/)|oci-host:|blob:)/.test(audio))continue;
+          const pause=p.script.score.pauseAt;
+          patches.push({start:p.script.start,end:p.script.start,music:"start",value:mediaURL(audio)},
+            {start:pause,end:pause,music:"pause",value:null});
+          continue;
+        }
         if(p.script.imagePrefix)adaptPrefix=true;
         let value: string | number | boolean = values[p.key];
-        if(p.kind!=='text')value=mediaURL(images[String(value)]||'');
+        if(p.script.rawMime){
+          if(values[p.key]===config.defaults[p.key])continue;
+          const src=images[String(value)]||'';
+          const prefix='data:'+p.script.rawMime+';base64,';
+          if(!src.startsWith(prefix))continue;
+          value=src.slice(prefix.length);
+        }else if(p.kind!=='text')value=mediaURL(images[String(value)]||'');
         if (p.script.valueType === 'number') {
           if (!String(value).trim() || !Number.isFinite(Number(value))) throw Error('动态数据须填写有效数字：'+p.label);
           value = Number(value);
@@ -122,7 +139,11 @@ export function importedPageRuntime(
       const chunks:string[]=[];
       let cursor=0;
       for(const p of patches.sort((a,b)=>a.start-b.start)){
-        chunks.push(text.slice(cursor,p.start),JSON.stringify(p.value).replace(/</g,'\\u003c'));
+        const literal=JSON.stringify(p.value).replace(/</g,'\\u003c');
+        const insertion=p.music==="start"
+          ? '{const track=this.__ociScoreAudio||(this.__ociScoreAudio=new Audio('+literal+'));track.loop=true;track.play().catch(()=>{});return;}'
+          :p.music==="pause"?'if(this.__ociScoreAudio)this.__ociScoreAudio.pause();':literal;
+        chunks.push(text.slice(cursor,p.start),insertion);
         cursor=p.end;
       }
       chunks.push(text.slice(cursor));
@@ -294,6 +315,7 @@ export function importedPageRuntime(
       token,
       staticIds:config.previewScripts ? [...d.querySelectorAll('[id]')].map(n=>n.id) : undefined,
       pick: picking,
+      marquee,
       parts: config.previewToken||localKeys.size
         ? config.parts
             .filter((p: any) => (config.previewToken||localKeys.has(p.key))&&(p.page === path || p.resource || (p.script && files[p.page]?.mime === 'text/javascript')))
@@ -335,7 +357,7 @@ export function importedPageRuntime(
           const {imageStamp}=directTextEdits({});
           tag.setAttribute('data-openclass-image-sources',JSON.stringify(settings.parts.map((p:any)=>({key:p.key,stamp:imageStamp(p.image)}))));
         }
-        if(settings.deletedElements.some((e:any)=>e.textEdits?.length||e.textStyle?.localImages)){
+        if(settings.deletedElements.some((e:any)=>e.lift||e.textEdits?.length||e.textStyle?.localImages)){
           const script=d.createElement('script');
           script.setAttribute('data-openclass-visual-text','');
           script.textContent='(()=>{const tag=document.querySelector("style[data-openclass-visual-edits]");const {applyDirectText:update}=('+directTextEdits.toString()+')({deletedElements:JSON.parse(tag.dataset.openclassVisualEdits),parts:JSON.parse(tag.dataset.openclassImageSources||"[]")});update();new MutationObserver(update).observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:["src","href","xlink:href"]});})();';
@@ -368,7 +390,7 @@ export function importedPageRuntime(
     return '<!doctype html><meta charset="utf-8"><script>('+openMediaDocument.toString()+')('+JSON.stringify(html).replace(/</g,'\\u003c')+','+JSON.stringify(media).replace(/</g,'\\u003c')+','+JSON.stringify(token)+');<\/script>';
   }
   if(packageConfig)return render(config.entry);
-  frame.addEventListener('load',()=>{if(config.previewToken)frame.contentWindow?.postMessage({kind:'oci-pick-mode',token,enabled:picking},'*');});
+  frame.addEventListener('load',()=>{if(config.previewToken)frame.contentWindow?.postMessage({kind:'oci-pick-mode',token,enabled:picking,marquee},'*');});
   function show(path: string, remember = true) {
     if (!files[path] || files[path].mime !== 'text/html') {
       status.textContent = '此链接未包含在网页包内';
@@ -399,7 +421,7 @@ export function importedPageRuntime(
       }
       return;
     }
-    if(e.source===parent && config.previewToken && ['oci-select-parent','oci-layout','oci-layers'].includes(e.data?.kind) && e.data.token===config.previewToken){
+    if(e.source===parent && config.previewToken && ['oci-select-parent','oci-layout','oci-layers','oci-clear-selection'].includes(e.data?.kind) && e.data.token===config.previewToken){
       frame.contentWindow?.postMessage({...e.data,token},'*');return;
     }
     if(e.source===frame.contentWindow && config.previewToken && e.data?.kind==='oci-layer-list' && e.data.token===token){
@@ -443,9 +465,9 @@ export function importedPageRuntime(
       e.data.token === config.previewToken
     ) {
       picking = !!e.data.enabled;
-
+      marquee=picking&&!!e.data.marquee;
       frame.contentWindow?.postMessage(
-        { kind: 'oci-pick-mode', token, enabled: !!e.data.enabled },
+        { kind: 'oci-pick-mode', token, enabled:picking, marquee },
         '*',
       );
       return;
@@ -453,7 +475,7 @@ export function importedPageRuntime(
     if (
       e.source === frame.contentWindow &&
       e.data?.token === token &&
-      ['oci-pick', 'oci-move', 'oci-resize', 'oci-history'].includes(e.data?.kind) &&
+      ['oci-pick', 'oci-move', 'oci-resize', 'oci-history','oci-box','oci-transform'].includes(e.data?.kind) &&
       config.previewToken
     ) {
       const keys = Array.isArray(e.data.keys)
@@ -463,18 +485,7 @@ export function importedPageRuntime(
             )
             .slice(0, 30)
         : [];
-      const target = e.data.target;
-      parent.postMessage(
-        {
-          kind: e.data.kind,
-          gesture: typeof e.data.gesture==='string'?e.data.gesture.slice(0,100):undefined,
-          redo: e.data.redo===true,
-          additive: e.data.additive===true,
-          edit: ['image','video','text'].includes(e.data.edit)?e.data.edit:undefined,
-          carried: Array.isArray(e.data.carried)?e.data.carried.filter((s:unknown)=>typeof s==='string'&&s.length<4096):[],
-          token: config.previewToken,
-          keys,
-          target:
+      const cleanTarget=(target:any)=>(
             target && typeof target.selector === 'string' && target.selector.length < 4096
               ? {
                   page:
@@ -484,6 +495,7 @@ export function importedPageRuntime(
                   boxWidth:Number.isFinite(target.boxWidth)?target.boxWidth:undefined,
                   boxHeight:Number.isFinite(target.boxHeight)?target.boxHeight:undefined,
                   inline:target.inline===true,
+                  ...(Array.isArray(target.pose)&&target.pose.length===6&&target.pose.every(Number.isFinite)?{pose:target.pose}:{}),
                   baseTranslate:typeof target.baseTranslate==='string'&&CSS.supports('translate',target.baseTranslate)?target.baseTranslate:undefined,
                   left: Number.isFinite(target.left) ? target.left : 0,
                   top: Number.isFinite(target.top) ? target.top : 0,
@@ -491,6 +503,9 @@ export function importedPageRuntime(
                   ...(Number.isFinite(target.height) && target.height > 0 ? {height:target.height} : {}),
                   ...(Number.isFinite(target.fontSize) && target.fontSize > 0 ? {fontSize:target.fontSize} : {}),
                   ...(Number.isInteger(target.layer?.z)?{layer:{z:target.layer.z,relative:target.layer.relative===true}}:{}),
+                  ...(Number.isInteger(target.lift?.levels)&&target.lift.levels>0&&target.lift.levels<=128?{lift:{
+                    levels:target.lift.levels,...(Number.isInteger(target.lift.prior?.z)?{prior:{z:target.lift.prior.z,relative:target.lift.prior.relative===true}}:{})
+                  }}:{}),
                   isText: target.isText === true,
                   ...(typeof target.plainText==='string'&&target.plainText.length<=10000?{plainText:target.plainText}:{}),
                   ...(typeof target.originalText==='string'&&target.originalText.length<=10000?{originalText:target.originalText}:{}),
@@ -501,7 +516,20 @@ export function importedPageRuntime(
                   selector: target.selector,
                   label: String(target.label || '').slice(0, 120),
                 }
-              : null,
+              : null);
+      parent.postMessage(
+        {
+          kind: e.data.kind,
+          gesture: typeof e.data.gesture==='string'?e.data.gesture.slice(0,100):undefined,
+          redo: e.data.redo===true,
+          additive: e.data.additive===true,
+          edit: ['image','video','text'].includes(e.data.edit)?e.data.edit:undefined,
+          carried: Array.isArray(e.data.carried)?e.data.carried.filter((s:unknown)=>typeof s==='string'&&s.length<4096):[],
+          token: config.previewToken,
+          keys,
+          target:cleanTarget(e.data.target),
+          ...(['oci-box','oci-transform'].includes(e.data.kind)?{cancelled:e.data.cancelled===true,
+            targets:Array.isArray(e.data.targets)?e.data.targets.map(cleanTarget).filter(Boolean):[]}:{}),
         },
         '*',
       );
@@ -535,6 +563,15 @@ export function importedPageRuntime(
       })
       .catch(() => show(config.entry, false));
   else if(config.previewToken){
+    window.addEventListener('keydown',e=>{
+      if(!picking||e.isComposing||e.altKey)return;
+      const k=e.key.toLowerCase();
+      if(marquee&&k==='escape'){
+        e.preventDefault();parent.postMessage({kind:'oci-box',cancelled:true,token:config.previewToken},'*');
+      }else if((e.ctrlKey||e.metaKey)&&(k==='z'||k==='y')){
+        e.preventDefault();parent.postMessage({kind:'oci-history',redo:e.shiftKey||k==='y',token:config.previewToken},'*');
+      }
+    },true);
     let started=false;const host=new Map<string,Blob>();
     window.addEventListener('message',e=>{
       if(e.source===parent&&e.data?.kind==='oci-preview-assets'&&e.data.token===config.previewToken&&!started){for(const [key,blob]of e.data.entries)if(blob instanceof Blob)host.set(key,blob);started=true;show(config.entry,false);}
@@ -567,16 +604,23 @@ export function editStyles(settings:any){
     const offset=(v:string|undefined,n:number)=>v?'calc('+v+' + '+n+'px)':n+'px';
     return 'translate:'+ [offset(base?.[0],p.x),offset(base?.[1],p.y),base?.[2]].filter(Boolean).join(' ')+'!important;'+(p.inline?'display:inline-block!important;':'');
   };
+  const moved=(settings.deletedElements||[]).filter((p:any)=>p.lift);
+  const address=(selector:string)=>{
+    const root=moved.find((p:any)=>selector===p.selector||selector.startsWith(p.selector+' > '));
+    if(!root)return selector;
+    return ':is('+root.selector+',[data-oci-layer-host="'+CSS.escape(root.selector)+'"] > :first-child)'+selector.slice(root.selector.length);
+  };
   const rules=(settings.deletedElements || []).filter((p:any)=>!p.canvasText)
       .map(
         (p: any) =>
-          p.selector +
+          address(p.selector) +
           (Number.isFinite(p.x) && Number.isFinite(p.y)
             ? '{' + translation(p) +
               (Number.isFinite(p.width) && p.width > 0 ? 'box-sizing:border-box!important;width:'+p.width+'px!important;min-width:0!important;max-width:none!important;' : '') +
               (Number.isFinite(p.height) && p.height > 0 ? 'height:'+p.height+'px!important;min-height:0!important;max-height:none!important;' : '') +
               (Number.isFinite(p.fontSize) && p.fontSize > 0 ? 'font-size:'+p.fontSize+'px!important;line-height:normal!important;' : '') +
-              (Number.isFinite(p.width) && !p.textAppearance?.panorama ? 'display:inline-block!important;' : '') + textCSS(p.textStyle) + '}'
+              (p.inline && (Number.isFinite(p.width)||p.pose) ? 'display:inline-block!important;' : '') +
+              (Array.isArray(p.pose)&&p.pose.length===6&&p.pose.every(Number.isFinite)?'transform:matrix('+p.pose.join(',')+')!important;':'') + textCSS(p.textStyle) + '}'
             : '{display:none!important}'),
       )
       .join('\n');
@@ -595,25 +639,147 @@ export function editStyles(settings:any){
     // their viewBox, layout, event handlers, accessible names and hit area.
     const icon=p.textStyle?.iconImage;
     if(!p.canvasText && typeof icon==='string' && /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+=*$/i.test(icon)){
-      svgColors+=p.selector+':is(svg){background:url("'+icon+'") center / contain no-repeat!important;}'+
-        p.selector+':is(svg)>*{opacity:0!important;}';
+      svgColors+=address(p.selector)+':is(svg){background:url("'+icon+'") center / contain no-repeat!important;}'+
+        address(p.selector)+':is(svg)>*{opacity:0!important;}';
     }
     const color=p.textStyle?.color;
     if(!p.canvasText&&typeof color==='string'&&color.length<=200&&!/[;{}<>]/.test(color)&&CSS.supports('color',color))
-      svgColors+=p.selector+':is(text,tspan,textPath){fill:'+color+'!important;}';
+      svgColors+=address(p.selector)+':is(text,tspan,textPath){fill:'+color+'!important;}';
   }
-  // Apply after layout snapshots. Never change DOM order: selectors, scripts and
-  // keyboard navigation all depend on the original sibling order.
+  // Regular layer edits preserve DOM order. A detached node has its own stacking host.
   let layers='';
   for(const p of settings.deletedElements||[]){
-    if(!p.canvasText && Number.isInteger(p.layer?.z)){
+    if(!p.canvasText && !p.lift && Number.isInteger(p.layer?.z)){
       const relative=p.layer.relative===true && !frozen.get(p.selector)?.parent;
-      layers+=p.selector+'{'+(relative?'position:relative!important;inset:auto!important;':'')+'z-index:'+p.layer.z+'!important;}';
+      layers+=address(p.selector)+'{'+(relative?'position:relative!important;inset:auto!important;':'')+'z-index:'+p.layer.z+'!important;}';
     }
   }
   return layoutCSS+rules+svgColors+layers;
 }
 export function directTextEdits(settings:any){
+  // Keep the original node (including its listeners) and an inert, same-tag
+  // spacer at the old index so nth-of-type addresses survive a round trip.
+  const lifted=new Map<string,{node:HTMLElement|SVGSVGElement;slot:HTMLElement|SVGSVGElement;
+    host:HTMLElement;style:HTMLStyleElement;levels:number;front:number}>();
+  const findTarget=(selector:string):Element|null=>{
+    for(const [key,item] of lifted){
+      if(selector===key)return item.node;
+      if(selector.startsWith(key+' > '))return item.node.querySelector(':scope'+selector.slice(key.length));
+    }
+    return document.querySelector(selector);
+  };
+  const containersFor=(node:Element)=>{
+    const hosts:HTMLElement[]=[];
+    if(!(node instanceof HTMLElement||node instanceof SVGSVGElement)||
+       node.matches('body,html,iframe,object,embed,option,script,style,link,meta,template,[data-pano-hotspot],[data-oci-editor]')||
+       node.querySelector('iframe,[data-oci-layer-host],[data-oci-layer-slot]'))return hosts;
+    const host=node.parentElement;
+    const original=host?.getAttribute('data-oci-layer-host');
+    const parent=original?lifted.get(original)?.slot.parentElement:host;
+    if(!parent||parent.closest('[data-oci-layer-host],svg,[data-pano-hotspot]'))return hosts;
+    for(let root=parent.parentElement;root&&root!==document.documentElement&&hosts.length<128;root=root.parentElement)
+      hosts.push(root);
+    return hosts;
+  };
+  // A newly opened frame, lazy image or hidden slide may have no layout
+  // at DOMContentLoaded. Wait for real bounds rather than pinning a zero box.
+  let pendingSize:ResizeObserver|undefined;
+  const waiting=new Set<Element>();
+  function moveOut(node:HTMLElement|SVGSVGElement,root:HTMLElement,key:string,levels:number){
+    const before=node.getBoundingClientRect();
+    const css=getComputedStyle(node);
+    const width=node instanceof HTMLElement?node.offsetWidth:parseFloat(css.width);
+    const height=node instanceof HTMLElement?node.offsetHeight:parseFloat(css.height);
+    if(!before.width||!before.height||!width||!height){
+      if(typeof ResizeObserver!=='undefined'&&!waiting.has(node)){
+        pendingSize??=new ResizeObserver(()=>applyLifts());
+        waiting.add(node);
+        pendingSize.observe(node);
+      }
+      return;
+    }
+    // Save only computed differences. A scoped rule leaves the element's
+    // inline styles usable by its scripts and disappears on restore.
+    const properties=Array.from(css).filter(k=>!k.startsWith('-webkit-')&&!/^(inset|margin|position|left|right|top|bottom|z-index|width|height|box-sizing|transition)/.test(k));
+    const values=properties.map(k=>css.getPropertyValue(k));
+    const size='width:'+width+'px;height:'+height+'px;box-sizing:border-box;';
+    const slot=node instanceof HTMLElement?document.createElement(node.localName):document.createElementNS('http://www.w3.org/2000/svg','svg');
+    slot.setAttribute('data-oci-layer-slot','');
+    slot.setAttribute('aria-hidden','true');
+    slot.setAttribute('inert','');
+    if(slot.matches('button,input,select,textarea'))slot.setAttribute('disabled','');
+    slot.style.cssText=size+'visibility:hidden!important;pointer-events:none!important;';
+    for(const k of ['position','display','margin','inset','flex','grid-area','order','align-self','vertical-align','float'])
+      slot.style.setProperty(k,css.getPropertyValue(k));
+    const host=document.createElement('oci-layer');
+    host.setAttribute('data-oci-layer-host',key);
+    host.style.cssText='display:block;position:absolute;margin:0;left:0;top:0;pointer-events:none;transform-origin:0 0;'+size;
+    const style=document.createElement('style');
+    document.head.append(style);
+    const sheet=style.sheet;
+    if(!sheet){style.remove();return;}
+    sheet.insertRule(':where([data-oci-layer-host="'+CSS.escape(key)+'"]) > *{'+size+
+      'position:absolute!important;inset:0 auto auto 0!important;margin:0!important;pointer-events:auto;}');
+    const rule=(sheet.cssRules[0] as CSSStyleRule).style;
+    node.before(slot);
+    root.append(host);
+    host.append(node);
+    const current=getComputedStyle(node);
+    const changed=properties.map((k,i)=>current.getPropertyValue(k)!==values[i]);
+    properties.forEach((k,i)=>{if(changed[i])rule.setProperty(k,values[i]);});
+    // Match the former screen bounds, accounting for scaled slide containers
+    // and the actual absolute containing block (which may be above root).
+    const origin=host.getBoundingClientRect();
+    const after=node.getBoundingClientRect();
+    if(after.width&&after.height&&origin.width&&origin.height){
+      const sx=before.width/after.width,sy=before.height/after.height;
+      host.style.transform='scale('+sx+','+sy+')';
+      const final=node.getBoundingClientRect();
+      host.style.left=(before.left-final.left)*width/origin.width+'px';
+      host.style.top=(before.top-final.top)*height/origin.height+'px';
+    }
+    // A positioned grandchild may paint above an ancestor whose z-index
+    // is auto. Measure once on detach, not on each selection or drag.
+    let highest=0;
+    for(const child of root.querySelectorAll('*')){
+      if(child.closest('[data-oci-editor],[data-oci-layer-slot]')||host.contains(child)||!(child instanceof HTMLElement||child instanceof SVGSVGElement))continue;
+      highest=Math.max(highest,Number(getComputedStyle(child).zIndex)||0);
+    }
+    lifted.set(key,{node,slot,host,style,levels,front:Math.min(highest+1,2147483645)});
+  }
+  function applyLifts(){
+    if(!document.body)return;
+    const edits=(settings.deletedElements||[]).filter((e:any)=>Number.isInteger(e.lift?.levels)&&e.lift.levels>0&&e.lift.levels<=128&&typeof e.selector==='string');
+    for(const [key,item] of lifted){
+      const edit=edits.find((e:any)=>e.selector===key);
+      if(edit?.lift.levels===item.levels&&item.slot.isConnected&&item.host.isConnected&&item.node.parentElement===item.host)continue;
+      if(item.slot.isConnected&&item.node.parentElement===item.host)item.slot.replaceWith(item.node);
+      else item.slot.remove();
+      item.host.remove();item.style.remove();lifted.delete(key);
+    }
+    const pending=new Set<Element>();
+    for(const edit of edits){
+      const key=edit.selector;
+      if(!lifted.has(key)){
+        let node:Element|null;
+        try{node=document.querySelector(key);}catch{continue;}
+        if(!(node instanceof HTMLElement||node instanceof SVGSVGElement))continue;
+        const root=containersFor(node)[edit.lift.levels-1];
+        if(root){
+          moveOut(node,root,key,edit.lift.levels);
+          if(!lifted.has(key))pending.add(node);
+        }
+      }
+      const item=lifted.get(key);
+      if(item)item.host.style.zIndex=Number.isInteger(edit.layer?.z)?String(edit.layer.z):String(item.front);
+    }
+    for(const node of waiting){
+      if(pending.has(node))continue;
+      pendingSize?.unobserve(node);
+      waiting.delete(node);
+    }
+  }
+
 
   // Rich edits store plain text and a limited set of typography properties.
   // This function is also embedded in exported files and component stage players.
@@ -735,7 +901,7 @@ export function directTextEdits(settings:any){
       const overrides=item.textStyle?.localImages;
       if(!overrides)continue;
       let node:Element|null=null;
-      try{node=document.querySelector(item.selector);}catch{continue;}
+      try{node=findTarget(item.selector);}catch{continue;}
       if(node?.hasAttribute('data-pano-hotspot'))node=node.querySelector('img');
       if(!node?.matches('img,svg image'))continue;
       const attr=node.localName==='image'?(node.hasAttribute('href')?'href':'xlink:href'):'src';
@@ -759,17 +925,18 @@ export function directTextEdits(settings:any){
     }
   };
   const applyDirectText=()=>{
+    applyLifts();
     applyImages();
     const active=new Set<Element>();
     for(const item of settings.deletedElements||[]){
       if(!Array.isArray(item.textEdits)||!item.textEdits.length)continue;
       let n:Element|null=null;
       try{
-        n=document.querySelector(item.selector);
+        n=findTarget(item.selector);
         if(!n){
           const part=/ > \[data-oci-fragment="(\d+)"\]$/.exec(item.selector);
           if(part){
-            const parent=document.querySelector(item.selector.slice(0,part.index));
+            const parent=findTarget(item.selector.slice(0,part.index));
             const child=parent?.childNodes[Number(part[1])];
             if(parent instanceof HTMLElement && child?.nodeType===3 && !parent.closest('script,style,textarea,select,template,noscript') &&
               item.textEdits.some((e:any)=>e.before===child.textContent))n=wrapFragment(child,Number(part[1]));
@@ -816,7 +983,7 @@ export function directTextEdits(settings:any){
       directText.delete(n);
     }
   };
-  return {textTarget,textValue,directText,applyDirectText,richContent,wrapFragment,localImages,imageStamp};
+  return {findTarget,containersFor,textTarget,textValue,directText,applyDirectText,richContent,wrapFragment,localImages,imageStamp};
 }
 export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,directTextEdits:typeof import("./runtime").directTextEdits) {
   // Avoid self-triggering observer loops when a lesson repeatedly writes the same CSS value.
@@ -876,7 +1043,7 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
     HTMLIFrameElement.prototype.setAttribute=function(name:string,value:string){return attr.call(this,name,name.toLowerCase()==='srcdoc'?inject(String(value)):value);};
   }
   stableStyleWrites('('+applyImportedEdits.toString()+')('+JSON.stringify(settings).replace(/</g,'\\u003c')+','+editStyles.toString()+','+directTextEdits.toString()+');');
-  let picking = !!settings.pick;
+  let picking = !!settings.pick, marquee=!!settings.marquee;
   // Source pages often disable image hit-testing so a parent card handles dragging.
   // Let the browser hit-test the actual media in edit mode, including dynamically
   // inserted images; removing the override restores the original interaction CSS.
@@ -902,6 +1069,7 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
       ? 'html body [data-oci-hit-text],html body button svg,html body [role="button"] svg,html body canvas,html body img,html body svg image,html body svg text,html body svg tspan,html body svg textPath,html body video,html body audio,html body :disabled,html body [aria-disabled="true"]{pointer-events:auto!important}' +
         'audio::-webkit-media-controls,video::-webkit-media-controls{pointer-events:none!important}'
       : '';
+    if(marquee)pickStyle.textContent+='html,html *{cursor:crosshair!important;user-select:none!important;touch-action:none!important}';
     if(document.body&&picking)markPickText(document.body);
   };
   document.head.append(pickStyle);
@@ -957,7 +1125,7 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
   };
   const deletionStyle = document.createElement('style');
   document.head.append(deletionStyle);
-  const {textTarget,textValue,directText,applyDirectText,wrapFragment,localImages}=directTextEdits(settings);
+  const {findTarget,containersFor,textTarget,textValue,directText,applyDirectText,wrapFragment,localImages}=directTextEdits(settings);
   const updateDeleted = () => {
     deletionStyle.textContent=editStyles(settings);
     applyDirectText();
@@ -965,18 +1133,19 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
   updateDeleted();
   window.addEventListener('message', (e) => {
     if (e.data?.token !== settings.token) return;
-    if (e.source === parent && ['oci-pick-mode', 'oci-delete', 'oci-live-values', 'oci-select-parent', 'oci-layout','oci-layers'].includes(e.data.kind))
+    if (e.source === parent && ['oci-pick-mode', 'oci-delete', 'oci-live-values', 'oci-select-parent', 'oci-layout','oci-layers','oci-clear-selection'].includes(e.data.kind))
       document.querySelectorAll('iframe').forEach((f) => f.contentWindow?.postMessage(e.data, '*'));
     if(e.source===parent && e.data.kind==='oci-layers' && e.data.page===settings.page && picking){
       let node:Element|null;
-      try{node=document.querySelector(e.data.selector);}catch{return;}
+      try{node=findTarget(e.data.selector);}catch{return;}
       if(!node || node===document.body || !node.parentElement)return;
-      const container=node.parentElement;
+      const container=node.parentElement.hasAttribute('data-oci-layer-host')?node.parentElement.parentElement!:node.parentElement;
       const flexGrid=/flex|grid/.test(getComputedStyle(container).display);
       const peers=[];
-      for(const child of Array.from(container.children)){
-        if(child.hasAttribute('data-oci-editor') || !(child instanceof HTMLElement || child instanceof SVGSVGElement))continue;
-        const cs=getComputedStyle(child);
+      for(const box of Array.from(container.children)){
+        const child=box.hasAttribute('data-oci-layer-host')?box.firstElementChild:box;
+        if(!child||child.hasAttribute('data-oci-editor')||child.hasAttribute('data-oci-layer-slot')||!(child instanceof HTMLElement || child instanceof SVGSVGElement))continue;
+        const cs=getComputedStyle(box);
         if(!child.getClientRects().length || cs.visibility!=='visible')continue;
         const selector=selectorFor(child);
         if(!selector || selector.length>=4096)continue;
@@ -989,7 +1158,26 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
       }
       if(e.data.pick)return;
       peers.sort((a,b)=>a.order-b.order);
-      parent.postMessage({kind:'oci-layer-list',token:settings.token,id:e.data.id,peers},'*');
+      const destinations=containersFor(node).map((root,i)=>{
+        const title=root.getAttribute('aria-label')||root.id||Array.from(root.classList)[0]||root.localName;
+        return {levels:i+1,label:root===document.body?'整个网页':('向外 '+(i+1)+' 级 · '+title).slice(0,100)};
+      });
+      // Find a destination shared by the selected elements. A zero level
+      // keeps members that are already children of that container in place.
+      let commonLevels:number[]=[];
+      if(Array.isArray(e.data.selectors)&&e.data.selectors.length>1){
+        const nodes:Element[]=e.data.selectors.map((s:string)=>findTarget(s));
+        if(nodes.every(n=>n&&n.parentElement&&!nodes.some(other=>other!==n&&other.contains(n)))){
+          const paths=nodes.map(n=>{
+            const ancestors=containersFor(n);
+            const current=n.parentElement!;
+            return [current.hasAttribute('data-oci-layer-host')?null:current,...ancestors];
+          });
+          const common=paths[0].find(root=>root&&paths.every(path=>path.includes(root)));
+          if(common)commonLevels=paths.map(path=>path.indexOf(common));
+        }
+      }
+      parent.postMessage({kind:'oci-layer-list',token:settings.token,id:e.data.id,peers,destinations,commonLevels},'*');
       return;
     }
     if(e.source===parent && e.data.kind==='oci-layout' && e.data.page===settings.page && picking){
@@ -1002,7 +1190,7 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
         if(existing)target.layoutPeers=(settings.deletedElements||[]).flatMap((p:any)=>p.layoutPeers||[]).filter((p:any)=>p.parent===existing.parent);
         else{
           const rect=container.getBoundingClientRect(),cs=getComputedStyle(container),scaleX=rect.width/(container.offsetWidth||rect.width)||1,scaleY=rect.height/(container.offsetHeight||rect.height)||1;
-          target.layoutPeers=Array.from(container.children).filter((n)=>n instanceof HTMLElement&&!n.hasAttribute('data-oci-editor')&&getComputedStyle(n).display!=='none').map(n=>{
+          target.layoutPeers=Array.from(container.children).filter((n)=>n instanceof HTMLElement&&!n.matches('[data-oci-editor],[data-oci-layer-slot],[data-oci-layer-host]')&&getComputedStyle(n).display!=='none').map(n=>{
             const r=n.getBoundingClientRect(),edit=(settings.deletedElements||[]).find((p:any)=>p.selector===selectorFor(n));
             return {selector:selectorFor(n),width:(n as HTMLElement).offsetWidth,height:(n as HTMLElement).offsetHeight,left:(r.left-rect.left)/scaleX-container.clientLeft+container.scrollLeft-(edit?.x||0),top:(r.top-rect.top)/scaleY-container.clientTop+container.scrollTop-(edit?.y||0),parent:selectorFor(container),position:cs.position==='static'?'relative':cs.position,parentWidth:container.offsetWidth,parentHeight:container.offsetHeight};
           }).filter(p=>p.selector&&p.width>0&&p.height>0);
@@ -1012,7 +1200,8 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
     }
     if(e.source===parent && e.data.kind==='oci-select-parent' && e.data.page===settings.page && picking){
       try {
-        const n=document.querySelector(e.data.selector)?.parentElement;
+        const parentNode=findTarget(e.data.selector)?.parentElement;
+        const n=parentNode?.hasAttribute('data-oci-layer-host')?parentNode.parentElement:parentNode;
         if(n && n!==document.documentElement){selectedNodes.clear();selectedNodes.add(n);selectForResize(n);parent.postMessage({kind:'oci-pick',page:settings.page,token:settings.token,keys:[],target:targetFor(n)},'*');}
       } catch {}
     }
@@ -1037,7 +1226,7 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
       apply();applyLive();
     }
     if (
-      ['oci-pick', 'oci-move', 'oci-resize', 'oci-history','oci-canvas','oci-layer-list'].includes(e.data.kind) &&
+      ['oci-pick', 'oci-move', 'oci-resize', 'oci-history','oci-box','oci-transform','oci-canvas','oci-layer-list'].includes(e.data.kind) &&
       Array.from(document.querySelectorAll('iframe')).some((f) => f.contentWindow === e.source)
     ) {
       parent.postMessage(e.data, '*');
@@ -1045,8 +1234,13 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
     }
     if (e.source === parent && e.data?.kind === 'oci-pick-mode' && e.data.token === settings.token) {
       picking = !!e.data.enabled;
+      marquee=picking&&!!e.data.marquee;
+      if(!marquee)removeMarquee();
       updatePickStyle();
-      if (!picking) { selectedNode = null; selectedNodes.clear(); resizing = null; for(const box of selectionBoxes.values())box.remove();selectionBoxes.clear(); if (handles) handles.style.display = 'none'; }
+      if(!picking){resizing=null;clearSelection();}
+    }
+    if(e.source===parent&&e.data.kind==='oci-clear-selection'&&e.data.exceptPage!==settings.page){
+      clearSelection();
     }
     if (
       e.source === parent &&
@@ -1064,6 +1258,8 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
     let node: Element | null = n;
     const segments: string[] = [];
     while (node && node !== document.body && node !== document.documentElement) {
+      const lifted=node.parentElement?.getAttribute('data-oci-layer-host');
+      if(lifted){segments.unshift(lifted);break;}
       const hotspot=node.getAttribute('data-pano-hotspot');
       if(hotspot){segments.unshift('[data-pano-hotspot="'+CSS.escape(hotspot)+'"]');break;}
       if (node.id && (!staticIds||staticIds.has(node.id))) {
@@ -1114,6 +1310,8 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
       boxWidth:box.width,boxHeight:box.height,inline:edit?.inline??(n instanceof HTMLElement&&computed.display==='inline'),baseTranslate:edit?.baseTranslate??computed.translate,
       ...(edit?.layoutPeers ? {layoutPeers:edit.layoutPeers} : {}),
       ...(edit?.layer ? {layer:edit.layer} : {}),
+      ...(edit?.lift ? {lift:edit.lift} : {}),
+      ...(edit?.pose ? {pose:edit.pose} : {}),
       ...(edit?.width ? {width:edit.width} : {}),
       ...(edit?.height ? {height:edit.height} : {}),
       ...(edit?.fontSize ? {fontSize:edit.fontSize} : {}),
@@ -1124,10 +1322,15 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
       textAppearance:{...(panorama?{panorama:true,imageSite:true}:n.matches('img,svg image')?{imageSite:true}:{}),...(icon?{svgIcon:true}:{}),...(node?.nodeType===2?{placeholder:true}:{}),...(n instanceof SVGElement?{svg:true}:{}),...(svgText?{svgText:true}:{}),textAlign:svgText?({middle:'center',end:'right'}[computed.textAnchor]||'start'):computed.textAlign,lineHeight:computed.lineHeight,letterSpacing:computed.letterSpacing,fontSize:parseFloat(computed.fontSize),fontFamily:computed.fontFamily,color:svgText&&CSS.supports('color',computed.fill)?computed.fill:computed.color,bold:parseInt(computed.fontWeight)>=600,italic:computed.fontStyle==='italic',underline:computed.textDecorationLine.includes('underline'),backgroundColor:computed.backgroundColor,borderColor:computed.borderTopColor,borderWidth:parseFloat(computed.borderTopWidth)||0,borderRadius:parseFloat(computed.borderTopLeftRadius)||0},
     };
   };
-  type Resizable=HTMLElement|SVGImageElement|SVGTextElement;
+  type Resizable=HTMLElement|SVGImageElement|SVGTextElement|SVGSVGElement;
   // CSS translate is in the parent SVG's user space. The pointer reports
   // viewport pixels, including any viewBox and enclosing group transforms.
   function localDelta(node:Element,x:number,y:number){
+    const host=node.closest<HTMLElement>('[data-oci-layer-host]');
+    if(host){
+      const r=host.getBoundingClientRect();
+      if(r.width&&r.height)return {x:x*host.offsetWidth/r.width,y:y*host.offsetHeight/r.height};
+    }
     if(node instanceof SVGGraphicsElement && node.parentElement instanceof SVGGraphicsElement){
       const m=node.parentElement.getScreenCTM()?.inverse();
       if(m && [m.a,m.b,m.c,m.d].every(Number.isFinite))return {x:m.a*x+m.c*y,y:m.b*x+m.d*y};
@@ -1140,15 +1343,128 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
   const selectionBoxes=new Map<Element,HTMLDivElement>();
   let handleFrame = 0, suppressClick = false;
   let resizing: {n:Resizable; px:number; py:number; rect:DOMRect; width:number; height:number; font:number; target:ReturnType<typeof targetFor>; previous:any; direction:string; moved:boolean} | null = null;
+  function selectionBounds(){
+    let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+    for(const node of selectedNodes){
+      if(!node.isConnected)continue;
+      const r=node.getBoundingClientRect();
+      left=Math.min(left,r.left);top=Math.min(top,r.top);
+      right=Math.max(right,r.right);bottom=Math.max(bottom,r.bottom);
+    }
+    return Number.isFinite(left)?new DOMRect(left,top,right-left,bottom-top):selectedNode!.getBoundingClientRect();
+  }
+  // Convert viewport transforms into each member's own coordinate system.
+  // Translation is calibrated below using the actual rendered centre, so CSS
+  // origins, viewBox offsets and percentage positioning do not need guessing.
+  function basis(node:Element){
+    let result=new DOMMatrix();
+    for(let parent=node.parentElement;parent;parent=parent.parentElement){
+      if(parent instanceof SVGGraphicsElement){
+        const m=parent.getScreenCTM();
+        if(m)result=new DOMMatrix([m.a,m.b,m.c,m.d,0,0]).multiply(result);
+        break;
+      }
+      const style=getComputedStyle(parent);
+      const m=new DOMMatrix(style.transform==='none'?undefined:style.transform);
+      const [sx,sy=sx]=style.scale.split(' ').map(Number);
+      const angle=style.rotate.endsWith('deg')?parseFloat(style.rotate):0;
+      const scale=new DOMMatrix().rotate(angle||0).scale(sx||1,sy||1);
+      result=scale.multiply(new DOMMatrix([m.a,m.b,m.c,m.d,0,0])).multiply(result);
+    }
+    return result;
+  }
+  function snapshot(node:Element){
+    const style=(node as HTMLElement|SVGElement).style;
+    const previous=['transform','display','transition'].map(key=>({
+      key,value:style.getPropertyValue(key),priority:style.getPropertyPriority(key)
+    }));
+    const css=getComputedStyle(node);
+    const m=new DOMMatrix(css.transform==='none'?undefined:css.transform);
+    const parent=basis(node);
+    const inv=parent.inverse();
+    return {node,style,previous,parent,inv,rect:node.getBoundingClientRect(),
+      base:new DOMMatrix([m.a,m.b,m.c,m.d,m.e,m.f]),target:targetFor(node),pose:[] as number[]};
+  }
+  let transforming:{id:number;px:number;py:number;rect:DOMRect;direction:string;
+    members:ReturnType<typeof snapshot>[];moved:boolean}|undefined;
+  function startTransform(e:PointerEvent,grip:HTMLElement){
+    const nodes=Array.from(selectedNodes).filter(n=>n.isConnected);
+    const members=nodes.filter(n=>!nodes.some(p=>p!==n&&p.contains(n))).map(snapshot);
+    if(!members.length||members.some(s=>!Number.isFinite(s.inv.a)))return;
+    const direction=grip.dataset.ociResize||'rotate';
+    const own=nodes.find(n=>selectionBoxes.get(n)===grip.parentElement);
+    const rect=own&&direction!=='rotate'?own.getBoundingClientRect():selectionBounds();
+    transforming={id:e.pointerId,px:e.clientX,py:e.clientY,rect,direction,members,moved:false};
+    grip.setPointerCapture(e.pointerId);
+  }
+  function previewTransform(e:PointerEvent){
+    const d=transforming!;
+    const dx=e.clientX-d.px,dy=e.clientY-d.py;
+    if(!d.moved&&Math.hypot(dx,dy)<3)return;
+    d.moved=true;
+    const r=d.rect,dir=d.direction,cx=r.left+r.width/2,cy=r.top+r.height/2;
+    let t:DOMMatrix;
+    if(dir==='rotate'){
+      const angle=(Math.atan2(e.clientY-cy,e.clientX-cx)-Math.atan2(d.py-cy,d.px-cx))*180/Math.PI;
+      t=new DOMMatrix().translate(cx,cy).rotate(e.shiftKey?Math.round(angle/15)*15:angle).translate(-cx,-cy);
+    }else{
+      const x=dir.includes('w')?-1:dir.includes('e')?1:0;
+      const y=dir.includes('n')?-1:dir.includes('s')?1:0;
+      let sx=Math.max(.02,1+x*dx/Math.max(1,r.width)),sy=Math.max(.02,1+y*dy/Math.max(1,r.height));
+      if(e.shiftKey)sx=sy=Math.abs(sx-1)>Math.abs(sy-1)?sx:sy;
+      const ax=cx-x*r.width/2,ay=cy-y*r.height/2;
+      t=new DOMMatrix().translate(ax,ay).scale(sx,sy).translate(-ax,-ay);
+    }
+    const linear=new DOMMatrix([t.a,t.b,t.c,t.d,0,0]);
+    // Batch writes and reads to avoid a layout pass per element.
+    const proposed=d.members.map(s=>{
+      const m=s.inv.multiply(linear).multiply(s.parent).multiply(s.base);
+      s.style.setProperty('transition','none','important');
+      if(s.target.inline)s.style.setProperty('display','inline-block','important');
+      s.style.setProperty('transform',m.toString(),'important');
+      return m;
+    });
+    d.members.forEach((s,i)=>{
+      const m=proposed[i],a=s.rect,b=s.node.getBoundingClientRect();
+      const centre=t.transformPoint({x:a.left+a.width/2,y:a.top+a.height/2});
+      const shift=s.inv.transformPoint({x:centre.x-b.left-b.width/2,y:centre.y-b.top-b.height/2});
+      s.pose=[m.a,m.b,m.c,m.d,m.e+shift.x,m.f+shift.y];
+    });
+    for(const s of d.members)s.style.setProperty('transform','matrix('+s.pose.join(',')+')','important');
+  }
+  function finishTransform(commit:boolean){
+    const d=transforming;transforming=undefined;
+    if(!d)return;
+    suppressClick=true;setTimeout(()=>{suppressClick=false;},0);
+    if(!d.moved)return;
+    const poses=new Map(d.members.map(s=>[s.node,{pose:s.pose,inline:s.target.inline}]));
+    const targets=Array.from(selectedNodes,n=>({...targetFor(n),...poses.get(n)}));
+    for(const s of d.members)for(const {key,value,priority} of s.previous)
+      s.style.setProperty(key,value,priority);
+    if(!commit)return;
+    commitTargets(targets);
+  }
+  function commitTargets(targets:ReturnType<typeof targetFor>[]){
+    const keys=new Set(targets.map(p=>p.selector));
+    settings.deletedElements=[...(settings.deletedElements||[]).filter((p:any)=>!keys.has(p.selector)),...targets];
+    updateDeleted();
+    parent.postMessage({kind:'oci-transform',gesture,page:settings.page,token:settings.token,targets},'*');
+  }
   const positionHandles = () => {
     handleFrame = 0;
     for(const [node,box] of selectionBoxes){
       if(!picking||!node.isConnected||!selectedNodes.has(node)){box.remove();selectionBoxes.delete(node);continue;}
       const r=node.getBoundingClientRect();Object.assign(box.style,{left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
     }
-    if (!handles) return;
+    if (!handles) {
+      if(selectionBoxes.size)handleFrame=requestAnimationFrame(positionHandles);
+      return;
+    }
     if (!picking || !selectedNode?.isConnected) {handles.style.display='none';return;}
-    const r=selectedNode.getBoundingClientRect();
+    const r=selectionBounds();
+    const turn=handles.lastElementChild as HTMLElement;
+    turn.style.top=r.top>=36?'-26px':'calc(100% + 26px)';
+    handles.style.borderStyle=selectedNodes.size>1?'dashed':'solid';
     // On small labels, the first click used to put both handles directly
     // under the pointer, swallowing the second half of the double click.
     handles.style.setProperty('--oci-gap-x',r.width<30?'9px':'0px');
@@ -1159,23 +1475,39 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
     handleFrame=requestAnimationFrame(positionHandles);
   };
   const selectForResize = (n:Element) => {
-    selectedNode=(n instanceof HTMLElement && !['HTML','BODY'].includes(n.tagName)) || n instanceof SVGImageElement || n instanceof SVGTextElement ? n : null;
+    selectedNode=(n instanceof HTMLElement && !['HTML','BODY'].includes(n.tagName)) || n instanceof SVGImageElement || n instanceof SVGTextElement || n instanceof SVGSVGElement ? n : null;
     if (!handles && selectedNode) {
       handles=document.createElement('div');handles.dataset.ociEditor='resize';
       handles.style.cssText='position:fixed;pointer-events:none;border:2px solid #2563eb;box-sizing:border-box;z-index:2147483647;margin:0;padding:0;';
       for(const [direction,x,y,cursor] of [['nw',0,0,'nwse'],['n',50,0,'ns'],['ne',100,0,'nesw'],['e',100,50,'ew'],['se',100,100,'nwse'],['s',50,100,'ns'],['sw',0,100,'nesw'],['w',0,50,'ew']]){
         const handle=document.createElement('button');handle.type='button';handle.dataset.ociResize=String(direction);
         handle.setAttribute('aria-label','调整大小 '+direction);handle.title='拖动调整大小；按住 Shift 保持比例';
-        handle.style.cssText=`position:absolute;left:${x}%;top:${y}%;transform:translate(calc(-50% + ${Number(x)/50-1} * var(--oci-gap-x)),calc(-50% + ${Number(y)/50-1} * var(--oci-gap-y)));width:12px;height:12px;min-width:0;min-height:0;padding:0;margin:0;border:2px solid white;border-radius:2px;background:#2563eb;pointer-events:auto;cursor:${cursor}-resize;`;
+        handle.style.cssText=`position:absolute;left:${x}%;top:${y}%;transform:translate(calc(-50% + ${Number(x)/50-1} * var(--oci-gap-x)),calc(-50% + ${Number(y)/50-1} * var(--oci-gap-y)));width:12px;height:12px;min-width:0;min-height:0;padding:0;margin:0;border:2px solid white;border-radius:2px;background:#2563eb;pointer-events:auto;touch-action:none;cursor:${cursor}-resize;`;
         handles.append(handle);
       }
+      const turn=document.createElement('button');
+      turn.type='button';turn.dataset.ociRotate='true';
+      turn.setAttribute('aria-label','旋转选区');turn.title='拖动旋转选区，按住 Shift 每次旋转 15°';
+      turn.style.cssText='position:absolute;left:50%;top:-26px;transform:translate(-50%,-50%);box-sizing:border-box;width:15px;height:15px;min-width:0;min-height:0;padding:0;margin:0;border:2px solid white;box-shadow:0 0 0 1px #2563eb;border-radius:50%;background:#2563eb;pointer-events:auto;cursor:grab;touch-action:none';
+      handles.append(turn);
       document.documentElement.append(handles);
     }
     if(handleFrame)cancelAnimationFrame(handleFrame);
     positionHandles();
   };
   let gesture='';
-  document.addEventListener('keydown',e=>{if(picking&&(e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())){e.preventDefault();e.stopImmediatePropagation();parent.postMessage({kind:'oci-history',token:settings.token,redo:e.shiftKey||e.key.toLowerCase()==='y'},'*');}},true);
+  window.addEventListener('keydown',e=>{
+    if(!picking||e.altKey||e.isComposing)return;
+    if(transforming&&e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();finishTransform(false);return;}
+    if(marquee&&e.key==='Escape'){
+      e.preventDefault();e.stopImmediatePropagation();finishMarquee();return;
+    }
+    const k=e.key.toLowerCase();
+    if(!(e.ctrlKey||e.metaKey)||(k!=='z'&&k!=='y'))return;
+    if(e.target instanceof HTMLElement&&(e.target.isContentEditable||e.target.matches('input,textarea')))return;
+    e.preventDefault();e.stopImmediatePropagation();
+    parent.postMessage({kind:'oci-history',token:settings.token,redo:e.shiftKey||k==='y'},'*');
+  },true);
   let resizeSaveFrame=0, pendingResize:any=null;
   const notifyResize = (target:any) => {
     pendingResize=target;
@@ -1200,24 +1532,160 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
     const svg=node.closest('svg')??(node.childElementCount===1&&!node.textContent?.trim()?node.querySelector(':scope > svg'):null);
     return svg&&isIcon(svg)?svg:node;
   };
+  function clearSelection(){
+    if(transforming)finishTransform(false);
+    selectedNodes.clear();selectedNode=null;
+    for(const box of selectionBoxes.values())box.remove();
+    selectionBoxes.clear();
+    if(handles)handles.style.display='none';
+  }
+  function outlineSelection(){
+    for(const node of selectedNodes)if(!selectionBoxes.has(node)){
+      const box=document.createElement('div');
+      box.dataset.ociEditor='selection';
+      box.style.cssText='position:fixed;pointer-events:none;border:2px solid #2563eb;box-sizing:border-box;z-index:2147483646;';
+      document.documentElement.append(box);selectionBoxes.set(node,box);
+    }
+    const last=Array.from(selectedNodes).at(-1);
+    if(last)selectForResize(last);
+    else clearSelection();
+    for(const [node,box] of selectionBoxes){
+      if(!selectedNodes.has(node)){box.remove();selectionBoxes.delete(node);continue;}
+      if(selectedNodes.size<2||!handles){box.replaceChildren();continue;}
+      if(box.childElementCount)continue;
+      // Small grips on each member share the same gesture as the outer frame.
+      box.style.setProperty('--oci-gap-x','4px');
+      box.style.setProperty('--oci-gap-y','4px');
+      for(const grip of handles.children){
+        const copy=grip.cloneNode(false) as HTMLButtonElement;
+        copy.style.width=copy.style.height='10px';
+        if(copy.dataset.ociRotate)copy.style.top='-15px';
+        box.append(copy);
+      }
+    }
+  }
+  let area:{id:number;x:number;y:number;box:HTMLDivElement}|undefined;
+  function removeMarquee(){
+    if(!area)return;
+    const {box,id}=area;
+    area=undefined;
+    box.remove();
+    if(document.documentElement.hasPointerCapture(id))document.documentElement.releasePointerCapture(id);
+  }
+  function finishMarquee(end?:PointerEvent){
+    const begin=area;
+    removeMarquee();
+    marquee=false;updatePickStyle();
+    if(!begin||!end){
+      parent.postMessage({kind:'oci-box',cancelled:true,token:settings.token},'*');
+      return;
+    }
+    const left=Math.min(begin.x,end.clientX),right=Math.max(begin.x,end.clientX);
+    const top=Math.min(begin.y,end.clientY),bottom=Math.max(begin.y,end.clientY);
+    clearSelection();
+    // Visit in DOM order. A fully enclosed module carries its descendants;
+    // clipping a module still lets the user select individual items inside it.
+    const visit=(node:Element)=>{
+      if(node.matches('script,style,link,meta,template,noscript,option,[data-oci-editor],[data-oci-layer-slot]'))return;
+      const cs=getComputedStyle(node);
+      if(cs.display==='none'||cs.opacity==='0'||cs.contentVisibility==='hidden')return;
+      const bounds=node.getBoundingClientRect();
+      const contained=bounds.width>0&&bounds.height>0&&bounds.left>=left&&bounds.right<=right&&bounds.top>=top&&bounds.bottom<=bottom;
+      const atomic=node.matches('button,a,input,textarea,select,video,audio,iframe,canvas,img,[data-pano-hotspot],[role="button"]');
+      const wrapper=node.children.length>0&&!atomic&&
+        !node.hasAttribute('data-oci-part')&&cs.backgroundColor==='rgba(0, 0, 0, 0)'&&cs.backgroundImage==='none'&&
+        cs.borderStyle==='none'&&!Array.from(node.childNodes).some(c=>c.nodeType===3&&c.textContent?.trim());
+      if(contained&&cs.visibility==='visible'&&!node.hasAttribute('data-oci-layer-host')&&
+          (node instanceof SVGSVGElement||node instanceof SVGTextElement||node instanceof SVGImageElement||
+            (node instanceof HTMLElement&&!wrapper))){
+        const selector=selectorFor(node);
+        if(selector&&selector.length<4096){selectedNodes.add(node);return;}
+      }
+      if(!atomic&&!node.matches('[data-oci-rich]'))for(const child of node.children)visit(child);
+    };
+    if(right-left>=3&&bottom-top>=3)for(const node of document.body.children)visit(node);
+    outlineSelection();
+    parent.postMessage({kind:'oci-box',page:settings.page,token:settings.token,
+      targets:Array.from(selectedNodes,n=>targetFor(n))},'*');
+  }
+  window.addEventListener('pointerdown',e=>{
+    if(!marquee||!picking||e.button!==0||!e.isPrimary)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    removeMarquee();
+    const box=document.createElement('div');
+    box.dataset.ociEditor='marquee';
+    box.style.cssText='position:fixed;pointer-events:none;box-sizing:border-box;z-index:2147483647;border:1px dashed #245ae8;background:rgba(37,99,235,.12);';
+    box.style.left=e.clientX+'px';box.style.top=e.clientY+'px';
+    document.documentElement.append(box);
+    area={id:e.pointerId,x:e.clientX,y:e.clientY,box};
+    document.documentElement.setPointerCapture(e.pointerId);
+  },true);
+  window.addEventListener('pointermove',e=>{
+    if(!area||e.pointerId!==area.id)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    const {x,y,box}=area;
+    Object.assign(box.style,{left:Math.min(x,e.clientX)+'px',top:Math.min(y,e.clientY)+'px',
+      width:Math.abs(x-e.clientX)+'px',height:Math.abs(y-e.clientY)+'px'});
+  },true);
+  window.addEventListener('pointerup',e=>{
+    if(!area||e.pointerId!==area.id)return;
+    e.preventDefault();e.stopImmediatePropagation();
+    suppressClick=true;setTimeout(()=>{suppressClick=false;},0);
+    finishMarquee(e);
+  },true);
+  window.addEventListener('pointercancel',e=>{if(area?.id===e.pointerId)finishMarquee();},true);
+  window.addEventListener('blur',()=>{if(area)finishMarquee();});
+  function movingMember(node:Element){
+    const target=targetFor(node),style=(node as HTMLElement).style;
+    const old=style.getPropertyValue('translate'),priority=style.getPropertyPriority('translate');
+    const inv=basis(node).inverse();
+    const base=getComputedStyle(node).translate;
+    const parts=base==='none'?[]:base.match(/(?:calc\([^)]*\)|[^\s]+)/g)||[];
+    function delta(x:number,y:number){
+      return Number.isFinite(inv.a)?inv.transformPoint({x,y}):{x,y};
+    }
+    return {
+      node,
+      preview(x:number,y:number){
+        const p=delta(x,y);
+        const add=(v:string|undefined,n:number)=>v?'calc('+v+' + '+n+'px)':n+'px';
+        style.setProperty('translate',[add(parts[0],p.x),add(parts[1],p.y),parts[2]].filter(Boolean).join(' '),'important');
+      },
+      restore(){style.setProperty('translate',old,priority);},
+      moved(x:number,y:number){
+        const p=delta(x,y);
+        return {...target,x:target.x+p.x,y:target.y+p.y};
+      }
+    };
+  }
   let drag: {
     n: Element;
     px: number;
     py: number;
-    target: ReturnType<typeof targetFor>;
     moved: boolean;
-    group: {node:HTMLElement; target:ReturnType<typeof targetFor>}[];
-    carried:string[];
+    group: ReturnType<typeof movingMember>[];
+    members:Element[];
   } | null = null;
   document.addEventListener(
     'pointerdown',
     (e) => {
       if (!picking || e.button !== 0) return;
       gesture=settings.page+'-'+Date.now()+'-'+Math.random();
-      const n = pickOwner(e.target as Element);
-      if(n.closest('[data-oci-resize]') && selectedNode){
+      let n = pickOwner(e.target as Element);
+      if(!e.shiftKey&&!selectedNodes.has(n)){
+        const root=Array.from(selectedNodes).find(item=>item.contains(n));
+        if(root)n=root;
+      }
+      const grip=n.closest<HTMLElement>('[data-oci-resize],[data-oci-rotate]');
+      if(grip && selectedNode){
         e.preventDefault();e.stopImmediatePropagation();
         const rect=selectedNode.getBoundingClientRect(), target=targetFor(selectedNode);
+        // Preserve the internal layout of flex/grid containers, including their gaps
+        // and absolutely positioned children, even when the parent controls sizing.
+        if(selectedNodes.size>1||grip.dataset.ociRotate||target.pose||selectedNode instanceof SVGSVGElement||
+           /grid|flex/.test(getComputedStyle(selectedNode).display)&&selectedNode.childElementCount>0){
+          startTransform(e,grip);return;
+        }
         resizing={n:selectedNode,px:e.clientX,py:e.clientY,rect,width:selectedNode instanceof HTMLElement?selectedNode.offsetWidth||rect.width:target.boxWidth,height:selectedNode instanceof HTMLElement?selectedNode.offsetHeight||rect.height:target.boxHeight,font:parseFloat(getComputedStyle(selectedNode).fontSize)||16,target,direction:(n.closest('[data-oci-resize]') as HTMLElement).dataset.ociResize||'se',previous:(settings.deletedElements||[]).find((p:any)=>p.selector===target.selector),moved:false};
         (n as HTMLElement).setPointerCapture?.(e.pointerId);return;
       }
@@ -1226,16 +1694,25 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
       e.preventDefault();
       e.stopImmediatePropagation();
       const groupNodes=selectedNodes.has(n)?Array.from(selectedNodes).filter(node=>node.isConnected):[n];
-      const roots=groupNodes.filter(node=>!groupNodes.some(other=>other!==node&&other.contains(node)));
-      const group=roots.map(node=>({node:node as HTMLElement,target:targetFor(node)}));
-      drag = { n, group, carried:groupNodes.filter(node=>!roots.includes(node)).map(selectorFor), px: e.clientX, py: e.clientY, target: targetFor(n), moved: false };
-      (n as HTMLElement).setPointerCapture?.(e.pointerId);
+      const members=new Set(groupNodes);
+      const roots=groupNodes.filter(node=>{
+        for(let parent=node.parentElement;parent;parent=parent.parentElement)if(members.has(parent))return false;
+        return true;
+      });
+      drag = { n, group:roots.map(movingMember), members:groupNodes, px:e.clientX, py:e.clientY, moved:false };
+      (e.target as Element).setPointerCapture?.(e.pointerId);
     },
     true,
   );
   document.addEventListener(
     'pointermove',
     (e) => {
+      if(transforming){
+        if(e.pointerId!==transforming.id)return;
+        e.preventDefault();e.stopImmediatePropagation();
+        if(e.buttons&1)previewTransform(e);else finishTransform(true);
+        return;
+      }
       if(resizing && picking){
         // A pointer release outside a nested frame may not reach its document.
         if(!(e.buttons & 1)){notifyResize(targetFor(resizing.n));resizing=null;return;}
@@ -1267,18 +1744,17 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
       drag.moved = true;
       e.preventDefault();
       e.stopImmediatePropagation();
-      const delta=localDelta(drag.n,dx,dy);
-      for(const {node,target} of drag.group)node.style.setProperty(
-        'translate',
-        `${target.x + delta.x}px ${target.y + delta.y}px`,
-        'important',
-      );
+      for(const member of drag.group)member.preview(dx,dy);
     },
     true,
   );
   document.addEventListener(
     'pointerup',
     (e) => {
+      if(transforming && transforming.id===e.pointerId){
+        e.preventDefault();e.stopImmediatePropagation();
+        previewTransform(e);finishTransform(true);return;
+      }
       if(resizing){
         const d=resizing;resizing=null;suppressClick=true;
         setTimeout(()=>{suppressClick=false;},0);
@@ -1304,20 +1780,21 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
       e.preventDefault();
       e.stopImmediatePropagation();
       suppressClick=true;setTimeout(()=>{suppressClick=false},0);
-      for(const {node} of d.group)node.style.removeProperty('translate');
-      const delta=localDelta(d.n,e.clientX-d.px,e.clientY-d.py);
-      const target = {
-        ...d.target,
-        x: d.target.x + delta.x,
-        y: d.target.y + delta.y,
-      };
+      for(const member of d.group)member.restore();
+      const changes=new Map(d.group.map(member=>[member.node,member.moved(e.clientX-d.px,e.clientY-d.py)]));
+      if(d.members.length>1){
+        // Descendants of a selected parent are already carried by it.
+        commitTargets(d.members.map(node=>changes.get(node)??targetFor(node)));
+        return;
+      }
+      const target=changes.get(d.n)!;
       settings.deletedElements = (settings.deletedElements || []).filter(
         (p: any) => p.selector !== target.selector,
       );
       settings.deletedElements.push(target);
       updateDeleted();
       parent.postMessage(
-        { kind: 'oci-move', gesture, carried:d.carried, page: settings.page, token: settings.token, keys: [], target },
+        { kind: 'oci-move', gesture, page: settings.page, token: settings.token, keys: [], target },
         '*',
       );
     },
@@ -1326,8 +1803,9 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
   document.addEventListener(
     'pointercancel',
     () => {
+      if(transforming)finishTransform(false);
       if(resizing){const d=resizing;resizing=null;settings.deletedElements=(settings.deletedElements||[]).filter((p:any)=>p.selector!==d.target.selector);if(d.previous)settings.deletedElements.push(d.previous);updateDeleted();notifyResize(d.target);}
-      if (drag) (drag.n as HTMLElement).style.removeProperty('translate');
+      if(drag)for(const member of drag.group)member.restore();
       drag = null;
     },
     true,
@@ -1370,10 +1848,7 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
       if(n.closest('[data-oci-editor]'))return;
       if(!additive)selectedNodes.clear();
       if(additive&&selectedNodes.has(n))selectedNodes.delete(n);else selectedNodes.add(n);
-      for(const node of selectedNodes)if(!selectionBoxes.has(node)){
-        const box=document.createElement('div');box.dataset.ociEditor='selection';box.style.cssText='position:fixed;pointer-events:none;border:2px solid #2563eb;box-sizing:border-box;z-index:2147483646;';document.documentElement.append(box);selectionBoxes.set(node,box);
-      }
-      selectForResize(n);
+      outlineSelection();
       const media=n.hasAttribute('data-pano-hotspot')?n.querySelector('img')??n:n;
       const pinned=localImages.get(media);
       const marked = media.getAttribute('data-oci-part');
@@ -1439,7 +1914,7 @@ export function applyImportedEdits(settings: any, editStyles:(s:any)=>string,dir
         f.dataset.ociModeHook = '1';
         f.setAttribute('sandbox', 'allow-scripts');
         f.addEventListener('load', () => {
-          f.contentWindow?.postMessage({kind:'oci-pick-mode',token:settings.token,enabled:picking},'*');
+          f.contentWindow?.postMessage({kind:'oci-pick-mode',token:settings.token,enabled:picking,marquee},'*');
           if(forwarded.size)f.contentWindow?.postMessage({kind:'oci-live-values',token:settings.token,patches:[...forwarded.values()]},'*');
         });
       });

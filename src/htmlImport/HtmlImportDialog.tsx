@@ -1,3 +1,4 @@
+import {EmbeddedResources} from './EmbeddedResources';
 import {ResourceThumbnail} from './ResourceThumbnail';
 import {FileBrowse} from './FileBrowse';
 import {PackageEditor} from './PackageEditor';
@@ -21,6 +22,7 @@ export function HtmlImportDialog() {
   const [coursePackage,setCoursePackage]=useState<CoursePackage>();
   const mode = 'fidelity';
   const [workspace,setWorkspace]=useState('open');
+  const [embedded,setEmbedded]=useState(false);
   const [resourceSelection,setResourceSelection]=useState('');
   const [resourceStatus,setResourceStatus]=useState('全部');
   const [deletedElements, setDeletedElements] = useState<
@@ -95,7 +97,7 @@ export function HtmlImportDialog() {
         return;
       }
       setPreview('');
-      setSource(undefined);
+      setSource(undefined);setEmbedded(false);
       setParameterValues({});
       setCollectionValues({});
       setDeletedElements([]);
@@ -218,9 +220,9 @@ export function HtmlImportDialog() {
   if(coursePackage)return <PackageEditor pkg={coursePackage} download={download} onClose={()=>setCoursePackage(undefined)}/>;
   return (
     <main className={mode==='fidelity'?"html-import-dialog fidelity-workspace":"html-import-dialog"}>
-      <header className="html-import-head"><div><small>独立网页编辑器 · V0.4.1</small><h1>OpenClass HTML Studio</h1></div><span>{source ? name : "打开 → 预览与编辑 → 导出"}</span></header>
+      <header className="html-import-head"><div><small>独立网页编辑器 · V0.5.0</small><h1>OpenClass HTML Studio</h1></div><span>{source ? name : "打开 → 预览与编辑 → 导出"}</span></header>
       {mode==='fidelity'&&<nav className="oci-nav" aria-label="工作区">{[['open','打开课件'],['edit','预览与编辑'],['resources','资源与导出']].map(([id,label],n)=><button key={id} aria-current={workspace===id?'page':undefined} onClick={()=>setWorkspace(id)}><span>0{n+1}</span>{label}</button>)}</nav>}
-      <div className="html-import-body" data-workspace={mode==='fidelity'?workspace:undefined}>
+      <div className="html-import-body" data-embedded={workspace==='resources'&&embedded} data-workspace={mode==='fidelity'?workspace:undefined}>
         {mode==='fidelity'&&!analysis&&workspace!=='open'&&<div className="oci-empty"><h2>先打开一份课件</h2><p>支持 HTML、网页 ZIP 或网页文件夹。</p><button onClick={()=>setWorkspace('open')}>打开课件</button></div>}
         <section className="oci-open-section">
         <p>保留网页交互，修改文字、图片和视频，也可以移动、交换或删除元素。原始文件不会被覆盖。</p>
@@ -311,6 +313,13 @@ export function HtmlImportDialog() {
         </section>
         {analysis && (
           <>
+            {mode==='fidelity'&&workspace==='resources'&&<>
+              <div className="oci-resource-tabs" role="tablist" aria-label="资源与导出">
+                <button type="button" role="tab" aria-selected={!embedded} onClick={()=>setEmbedded(false)}>资源检查与导出</button>
+                <button type="button" role="tab" aria-selected={embedded} onClick={()=>setEmbedded(true)}>内嵌资源</button>
+              </div>
+              {embedded&&<EmbeddedResources analysis={analysis} name={name} values={parameterValues} assets={parameterAssets} edits={deletedElements} collections={collectionValues}/>}
+            </>}
             <section className="oci-resources-section"><h2 className="oci-resource-title">资源整理与导出 <small>检查素材状态，选择嵌入或保留外链</small></h2>
             <div className="oci-resource-stats" role="group" aria-label="资源状态筛选">{[['已嵌入','已嵌入'],['待处理','未就绪'],['外链','保持外链']].map(([status,label])=><button type="button" key={status} aria-pressed={resourceStatus===status} onClick={()=>{setResourceStatus(resourceStatus===status?'全部':status);setResourceSelection('');}}>{label}<strong>{resources.allRows.filter(i=>status==='外链'?i.external:status==='已嵌入'?i.embedded:!i.external&&!i.embedded).length}</strong><small>{resourceStatus===status?'再次点击显示全部':'点击筛选'}</small></button>)}</div>
             <small>统计范围：已识别的外部／缺失资源及补齐记录。</small>

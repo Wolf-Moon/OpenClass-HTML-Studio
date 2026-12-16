@@ -1,10 +1,12 @@
 import {CanvasTextTools} from './CanvasTextTools';
-import {layerCommands,moveLayers,readPeers,type LayerCommand,type LayerEdit,type LayerPeer} from './layerOrder';
+import {layerCommands,moveLayers,readPeers,type LayerCommand,type LayerDestination,type LayerLift,type LayerEdit,type LayerPeer} from './layerOrder';
 import type {CanvasRule} from './canvasText';
 import {QuickTextEditor,type TextEdit} from './QuickTextEditor';
 import {collectionInitial} from './collectionValues';
 import {CollectionEditor} from './CollectionEditor';
 import type {LiteralData} from './scriptText';
+import {rawAudioMime} from './scriptText';
+import {ScorePreview} from './ScorePreview';
 import {FontFamilySelect} from '../LocalFonts';
 import type { TextStyle, TextAppearance } from './textAppearance';
 import { useEffect, useRef, useState } from 'react';
@@ -50,7 +52,7 @@ export function VisualContentEditor({
   stageOnly?:boolean;
   staged?:boolean;
   deletedElements?: {
-    layer?:LayerEdit;
+    layer?:LayerEdit; lift?:LayerLift; pose?:number[];
     page: string;
     selector: string;
     label: string;
@@ -73,7 +75,7 @@ export function VisualContentEditor({
   }[];
   onDeletedChange?: (
     items: {
-      layer?:LayerEdit;
+      layer?:LayerEdit; lift?:LayerLift; pose?:number[];
       page: string;
       selector: string;
       label: string;
@@ -122,16 +124,26 @@ export function VisualContentEditor({
     };
     window.addEventListener('message',receive);return ()=>window.removeEventListener('message',receive);
   },[classroom]);
-  const requestedPick=useRef(true);
+  const requestedPick=useRef(true),requestedBox=useRef(false);
+  const editor=useRef<HTMLElement>(null);
+  const [marquee,setMarquee]=useState(false);
+  function selectMode(enabled:boolean,box=false){
+    if(requestedBox.current&&!box&&enabled&&document.activeElement?.closest('.oci-mode'))
+      editor.current?.querySelector<HTMLButtonElement>('[data-oci-pick-button]')?.focus({preventScroll:true});
+    requestedPick.current=enabled;requestedBox.current=box;
+    setPicking(enabled);setMarquee(box);
+    frame.current?.contentWindow?.postMessage({kind:'oci-pick-mode',token:nonce.current,enabled,marquee:box},'*');
+    if(box)setSwapTarget(null);
+  }
   const previewResources=useRef(new Map<string,Blob>());
-  useEffect(()=>{const receive=(e:MessageEvent)=>{if(e.source===frame.current?.contentWindow&&e.data?.kind==='oci-preview-ready'&&e.data.token===nonce.current){e.source?.postMessage({kind:'oci-pick-mode',token:nonce.current,enabled:requestedPick.current},'*');e.source?.postMessage({kind:'oci-preview-assets',token:nonce.current,entries:[...previewResources.current]},'*');}};window.addEventListener('message',receive);return()=>window.removeEventListener('message',receive);},[]);
+  useEffect(()=>{const receive=(e:MessageEvent)=>{if(e.source===frame.current?.contentWindow&&e.data?.kind==='oci-preview-ready'&&e.data.token===nonce.current){e.source?.postMessage({kind:'oci-pick-mode',token:nonce.current,enabled:requestedPick.current,marquee:requestedBox.current},'*');e.source?.postMessage({kind:'oci-preview-assets',token:nonce.current,entries:[...previewResources.current]},'*');}};window.addEventListener('message',receive);return()=>window.removeEventListener('message',receive);},[]);
   const [html, setHTML] = useState(''),
     [keys, setKeys] = useState<string[]>([]),
     [selected, setSelected] = useState('');
   const [picking, setPicking] = useState(true),
     [message, setMessage] = useState('');
   const [target, setTarget] = useState<{
-    layer?:LayerEdit;
+    layer?:LayerEdit; lift?:LayerLift; pose?:number[];
     page: string;
     selector: string;
     label: string;
@@ -214,8 +226,10 @@ export function VisualContentEditor({
     : undefined;
   const appearance = {...target?.textAppearance, ...target?.textStyle};
   const [peers,setPeers]=useState<LayerPeer[]>([]);
+  const [destinations,setDestinations]=useState<LayerDestination[]>([]);
+  const [commonLevels,setCommonLevels]=useState<number[]>([]);
   const layerRequest=useRef(0);
-  useEffect(()=>setPeers([]),[target?.page,target?.selector,picking]);
+  useEffect(()=>{setPeers([]);setDestinations([]);setCommonLevels([]);},[target?.page,target?.selector,picking,selectionCount]);
   useEffect(()=>{
     if(!target||!picking||!onDeletedChange||target.selector==='body')return;
     const id=++layerRequest.current;
@@ -223,17 +237,54 @@ export function VisualContentEditor({
       if(e.source!==frame.current?.contentWindow||e.data?.kind!=='oci-layer-list'||
         e.data.token!==nonce.current||e.data.id!==id)return;
       setPeers(readPeers(e.data.peers));
+      const levels=e.data.commonLevels;
+      setCommonLevels(Array.isArray(levels)&&levels.length===selectionCount&&
+        levels.every(n=>Number.isInteger(n)&&n>=0&&n<=128)?levels:[]);
+      const options=Array.isArray(e.data.destinations)?e.data.destinations:[];
+      setDestinations(options.filter((d:any)=>Number.isInteger(d?.levels)&&d.levels>0&&d.levels<=128&&
+        typeof d.label==='string'&&d.label.length<=100));
     };
     window.addEventListener('message',receive);
     frame.current?.contentWindow?.postMessage({kind:'oci-layers',id,token:nonce.current,
+      selectors:batch.current.filter(p=>p.page===target.page).map(p=>p.selector),
       page:target.page,selector:target.selector},'*');
     return ()=>window.removeEventListener('message',receive);
-  },[target?.page,target?.selector,picking,deletedElements]);
+  },[target?.page,target?.selector,picking,deletedElements,selectionCount]);
   const chosenLayers=new Set(batch.current.filter(p=>p.page===target?.page).map(p=>p.selector));
   const peerKeys=new Set(peers.map(p=>p.selector));
   const sameGroup=chosenLayers.size===selectionCount && [...chosenLayers].every(k=>peerKeys.has(k));
   const canRaise=peers.some((p,i)=>chosenLayers.has(p.selector)&&i+1<peers.length&&!chosenLayers.has(peers[i+1].selector));
   const canLower=peers.some((p,i)=>chosenLayers.has(p.selector)&&i>0&&!chosenLayers.has(peers[i-1].selector));
+  const changeContainer=(destination?:LayerDestination)=>{
+    if(!target||selectionCount!==1||stageOnly)return;
+    const prior=target.lift?target.lift.prior:target.layer;
+    const next={...target};
+    if(destination){
+      next.lift={levels:destination.levels,prior};
+      delete next.layer;
+    }else{
+      delete next.lift;
+      if(prior)next.layer=prior;else delete next.layer;
+    }
+    setTarget(next);batch.current=[next];
+    changeDeleted([...deletedElements.filter(p=>p.page!==target.page||p.selector!==target.selector),next]);
+    setMessage(destination?'已移到“'+destination.label+'”的最前方。请在页面操作模式下检查原有交互。':'已放回原容器，保留单独调整的位置和样式。');
+  };
+  function liftSelection(restore:boolean){
+    if(!target||stageOnly||(!restore&&commonLevels.length!==selectionCount))return;
+    const next=batch.current.map((item,i)=>{
+      const n={...item,...deletedElements.find(p=>p.page===item.page&&p.selector===item.selector)};
+      if(restore&&n.lift){
+        n.layer=n.lift.prior;delete n.lift;
+      }else if(!restore&&commonLevels[i]){
+        n.lift={levels:commonLevels[i],prior:n.lift?n.lift.prior:n.layer};delete n.layer;
+      }
+      return n;
+    });
+    batch.current=next;setTarget(next.at(-1)!);setCommonLevels([]);
+    changeDeleted([...deletedElements.filter(p=>p.page!==target.page||!chosenLayers.has(p.selector)),...next]);
+    setMessage(restore?'已将所选元素放回原容器。':'已移到共同容器，可以整组调层。请检查页面交互。');
+  }
   const reorder=(command:LayerCommand|'reset')=>{
     if(!target||!sameGroup)return;
     const edits=new Map(deletedElements.filter(e=>e.page===target.page).map(e=>[e.selector,e]));
@@ -286,11 +337,34 @@ export function VisualContentEditor({
         e.source !== frame.current?.contentWindow ||
         !nonce.current ||
         e.data?.token !== nonce.current ||
-        !['oci-pick', 'oci-move', 'oci-resize', 'oci-history'].includes(e.data.kind)
+        !['oci-pick', 'oci-move', 'oci-resize', 'oci-history', 'oci-box', 'oci-transform'].includes(e.data.kind)
       )
         return;
       if(e.data.kind==='oci-history'){e.data.redo?history?.redo():history?.undo();return;}
+      // preventDefault on the preview's pointerdown can leave the last text
+      // field focused, directing the next undo into an unrelated input.
+      const focused=document.activeElement;
+      if(focused instanceof HTMLElement&&editor.current?.contains(focused)&&focused.matches('input,textarea'))focused.blur();
+      if(e.data.kind==='oci-box'){
+        if(!requestedBox.current)return;
+        selectMode(true);
+        if(e.data.cancelled)return;
+        const picked=Array.isArray(e.data.targets)?e.data.targets:[];
+        batch.current=picked;setSelectionCount(picked.length);setTarget(picked.at(-1)??null);
+        frame.current?.contentWindow?.postMessage({kind:'oci-clear-selection',token:nonce.current,exceptPage:picked[0]?.page},'*');
+        setKeys([]);setSelected('');setReplaceShared(false);
+        setMessage(picked.length?'已框选 '+picked.length+' 个元素。拖动其中一个可一起移动。':'没有完整框住可选元素，已返回选取元素模式。');
+        return;
+      }
       if(e.data.gesture)history?.setGroup('gesture-'+e.data.gesture);
+      if(e.data.kind==='oci-transform'){
+        const next:typeof batch.current=e.data.targets;
+        if(!next?.length)return;
+        const selectors=new Set(next.map(t=>t.selector));
+        changeDeleted([...deletedElements.filter(p=>p.page!==next[0].page||!selectors.has(p.selector)),...next]);
+        batch.current=next;setTarget(next.at(-1)!);setSelectionCount(next.length);
+        setMessage('已变换 '+next.length+' 个元素，可一次撤销。');return;
+      }
       const found = Array.isArray(e.data.keys)
         ? e.data.keys.filter(
             (k: unknown) => typeof k === 'string' && analysis.parts.some((p) => p.key === k),
@@ -416,7 +490,7 @@ export function VisualContentEditor({
       });
       previewCollections.current=collectionValues;
       setHTML(p);
-      requestedPick.current=true;setPicking(true);
+      requestedPick.current=true;requestedBox.current=false;setMarquee(false);setPicking(true);
       lastLive.current={...values};lastAssets.current=assets;
       setMessage(
         '选取模式下点击只定位参数；切换到操作模式可以翻页、打开线索或弹窗，再返回选取模式。',
@@ -438,17 +512,34 @@ export function VisualContentEditor({
     if(changed.length)frame.current?.contentWindow?.postMessage({kind:'oci-live-values',token:nonce.current,values:patch,images:Object.fromEntries(changed.filter(p=>p.kind!=='text').map(p=>[patch[p.key],assets[patch[p.key]]]).filter(([,src])=>!!src))},'*');
     lastLive.current={...values};lastAssets.current=assets;
     setTarget(null);setSwapTarget(null);batch.current=[];setSelectionCount(0);
+    selectMode(requestedPick.current);
+    frame.current?.contentWindow?.postMessage({kind:'oci-clear-selection',token:nonce.current},'*');
     const scripted=changed.some(p=>p.script);
     setMessage(JSON.stringify(collectionValues)!==JSON.stringify(previewCollections.current)||scripted?'已撤销或重做，当前画面保持不变。题库或脚本逻辑已恢复；需要重新运行逻辑时，请点击“更新编辑预览”。':'已撤销或重做，仅更新修改过的元素，保留当前页面与交互状态。');
   },[history?.revision]);
   useEffect(()=>{refresh();},[analysis,width,height,classroom,fixtures]);
+  // Mouse selection in an iframe prevents native focus changes. In particular,
+  // focus can stay on <body> or a disabled toolbar button after a drag.
+  useEffect(()=>{
+    if(!history||!html)return;
+    const key=(e:KeyboardEvent)=>{
+      if(e.defaultPrevented||e.isComposing||e.altKey||!editor.current?.getClientRects().length||
+        document.querySelector('.oci-final-preview')||quick)return;
+      if(e.key==='Escape'&&requestedBox.current){
+        e.preventDefault();e.stopImmediatePropagation();selectMode(true);return;
+      }
+      const k=e.key.toLowerCase();
+      if(!(e.ctrlKey||e.metaKey)||(k!=='z'&&k!=='y'))return;
+      const n=e.target;
+      if(n instanceof HTMLElement&&(n.isContentEditable||n.matches('textarea,input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=button],[type=file])')))return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if(e.shiftKey||k==='y')history.redo();else history.undo();
+    };
+    window.addEventListener('keydown',key,true);
+    return ()=>window.removeEventListener('keydown',key,true);
+  },[history,html,quick]);
   return (
-    <section className="html-visual-editor" aria-label="预览选取编辑" onKeyDownCapture={e=>{
-      if(!history||!(e.ctrlKey||e.metaKey)||!['z','y'].includes(e.key.toLowerCase()))return;
-      e.stopPropagation();
-      const n=e.target as HTMLElement;if(n.matches('input,textarea')||n.isContentEditable)return;
-      e.preventDefault();e.shiftKey||e.key.toLowerCase()==='y'?history.redo():history.undo();
-    }}>
+    <section ref={editor} className="html-visual-editor" aria-label="预览选取编辑">
       {quick&&target&&<QuickTextEditor value={quick} appearance={appearance}
         onCancel={()=>setQuick(null)}
         onApply={edit=>{
@@ -460,18 +551,19 @@ export function VisualContentEditor({
           setMessage('已更新这处文字和段落，原来的按钮和交互保留。');
         }}/>}
       <div className="oci-toolbar"><div className="oci-mode" role="group" aria-label="预览操作模式">
-        {[false,true].map(next=><button key={String(next)} aria-pressed={picking===next} disabled={!html} onClick={()=>{requestedPick.current=next;setPicking(next);frame.current?.contentWindow?.postMessage({kind:'oci-pick-mode',token:nonce.current,enabled:next},'*');}}>{next?'选取元素':'页面操作'}</button>)}
-      </div><small>双击文字编辑，双击图片或视频替换。画布文字可直接拖动。</small></div>
+        {[false,true].map(next=><button key={String(next)} data-oci-pick-button={next?true:undefined} aria-pressed={!marquee&&picking===next} disabled={!html} onClick={()=>selectMode(next)}>{next?'选取元素':'页面操作'}</button>)}
+        <button type="button" aria-pressed={marquee} disabled={!html} onClick={()=>selectMode(true,!marquee)}>框选模式</button>
+      </div><small>{marquee?'拖动完整框住多个元素，松开后返回选取元素。按 Esc 取消。':'双击文字编辑，双击图片或视频替换。按 Shift 点选可增减选择。'}</small></div>
       <div className="oci-stage">
       {html ? <iframe key={nonce.current} ref={frame} title="内容选取预览" sandbox="allow-scripts" srcDoc={html} /> : <div className="oci-empty"><h3>课件预览</h3><p>打开预览后，可以操作原网页或选取元素。</p><button onClick={refresh}>打开编辑预览</button></div>}
       </div>
       <aside className="oci-inspector" aria-label="元素属性">
-      <h3>{picking ? (target ? '已选中：'+target.label : '选取元素') : '页面操作模式'}</h3>
-      {!target && <p>像正常上课一样点击、翻页或打开弹窗，再切换到“选取元素”微调内容。</p>}
-      {history&&<div className="oci-history" onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&['z','y'].includes(e.key.toLowerCase())){e.preventDefault();e.stopPropagation();e.shiftKey||e.key.toLowerCase()==='y'?history.redo():history.undo();}}}>
+      <h3>{marquee?'框选模式':!picking?'页面操作模式':selectionCount>1?'已选择 '+selectionCount+' 个元素':target?'已选中：'+target.label:'选取元素'}</h3>
+      {!target && <p>{marquee?'在同一个网页内拖出选框。完整框住的元素会被选中，部分框住的元素保持原样。':'像正常上课一样点击、翻页或打开弹窗，再切换到“选取元素”微调内容。'}</p>}
+      {history&&<div className="oci-history">
         <button type="button" disabled={!history.undoCount} onClick={history.undo}>撤销（{history.undoCount}/100）</button>
         <button type="button" disabled={!history.redoCount} onClick={history.redo}>重做（{history.redoCount}）</button>
-        <small>保留最近 100 步；输入框内可用系统撤销，预览选取模式支持 Ctrl+Z / Ctrl+Shift+Z。</small>
+        <small>保留最近 100 步。Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。文字输入框使用系统撤销。</small>
       </div>}
 
       {onDeletedChange&&<CanvasTextTools frame={frame} nonce={nonce} html={html} stageOnly={stageOnly}
@@ -506,10 +598,30 @@ export function VisualContentEditor({
               <div>{(Object.keys(layerCommands) as LayerCommand[]).map(c=>
                 <button type="button" key={c} disabled={!sameGroup||((c==='front'||c==='up')?!canRaise:!canLower)}
                   onClick={()=>reorder(c)}>{layerCommands[c]}</button>)}</div>
-              <small>{sameGroup?'列表从上到下排列，可选中被遮挡的元素。跨模块请先选取上层模块。':'多选调整图层时，请选择同一模块下的元素。'}</small>
+              <small>{sameGroup?selectionCount>1?'上移、下移、置顶和置底将对整组生效。':'列表从上到下排列，可选中被遮挡的元素。':'多选调整图层时，请选择同一模块下的元素。'}</small>
               {!stageOnly&&deletedElements.some(e=>e.page===target.page&&peerKeys.has(e.selector)&&e.layer)&&
                 <button type="button" disabled={!sameGroup} onClick={()=>reorder('reset')}>恢复本组图层顺序</button>}
-            </>:<small>当前没有可调序的同级元素。请选取上层模块后再试。</small>}
+            </>:<small>当前没有可调序的同级元素。</small>}
+            {selectionCount>1&&!stageOnly&&<>
+              {!sameGroup&&commonLevels.some(Boolean)&&<>
+                <button type="button" disabled={batch.current.some(p=>!!p.layoutPeers)} onClick={()=>liftSelection(false)}>移到共同容器并统一调层</button>
+                <small>此操作会改变页面结构，可能影响布局和交互。请先关闭独立调整大小。</small>
+              </>}
+              {batch.current.some(p=>p.lift)&&<button type="button" onClick={()=>liftSelection(true)}>将所选元素放回原容器</button>}
+            </>}
+            {selectionCount===1&&(target.lift||destinations.length>0)&&<>
+              <label className="oci-lift"><input type="checkbox" aria-label="跨容器调层" checked={!!target.lift}
+                disabled={stageOnly||!!target.layoutPeers}
+                onChange={e=>changeContainer(e.target.checked?destinations[0]:undefined)}/>跨容器调层（改变页面结构）</label>
+              {target.lift&&<label>移到
+                <select aria-label="目标容器" disabled={stageOnly} value={target.lift.levels}
+                  onChange={e=>changeContainer(destinations.find(d=>d.levels===Number(e.target.value)))}>
+                  {destinations.map(d=><option key={d.levels} value={d.levels}>{d.label}</option>)}
+                </select>
+              </label>}
+              <small>{stageOnly?'请切到“所有阶段”后更改容器。':target.layoutPeers?'请先关闭“独立调整大小”。':
+                '只移出所选元素，可能影响布局、翻页显隐和按钮联动。取消勾选可放回原容器。'}</small>
+            </>}
           </section>}
           {localSite && <>
             {siteImage?<button onClick={()=>setSiteImage()}>恢复此处共用图片</button>:
@@ -529,9 +641,9 @@ export function VisualContentEditor({
             }}/>
             {appearance.iconImage&&<button type="button" onClick={()=>changeTextStyle({iconImage:''})}>恢复原图标</button>}
           </div>}
-          {!appearance.svg && !appearance.panorama && <><label><input type="checkbox" aria-label="独立调整大小" checked={!!target.layoutPeers} onChange={e=>frame.current?.contentWindow?.postMessage({kind:'oci-layout',token:nonce.current,page:target.page,selector:target.selector,enabled:e.target.checked},'*')}/>独立调整大小（改变原布局）</label>
+          {!appearance.svg && !appearance.panorama && !target.lift && <><label><input type="checkbox" aria-label="独立调整大小" checked={!!target.layoutPeers} onChange={e=>frame.current?.contentWindow?.postMessage({kind:'oci-layout',token:nonce.current,page:target.page,selector:target.selector,enabled:e.target.checked},'*')}/>独立调整大小（改变原布局）</label>
           <small>默认关闭。开启会固定当前布局区域及同层元素的位置和尺寸，破坏原有自动布局和响应式适配，可能出现挤压或重叠；保留按钮原有点击功能。同一区域全部关闭后恢复自动布局规则，已调整的尺寸仍保留。区域内所有元素仍可单独调整。</small></>}
-          <button onClick={()=>frame.current?.contentWindow?.postMessage({kind:'oci-select-parent',token:nonce.current,page:target.page,selector:target.selector},'*')}>选取上层模块</button><small>按住 Shift 点选多个元素后可一起拖动或修改样式；按住 Shift 拖动手柄保持比例。{selectionCount>1?`已选择 ${selectionCount} 个元素，样式控件显示最后选中元素的值。`:""}</small>
+          <button onClick={()=>frame.current?.contentWindow?.postMessage({kind:'oci-select-parent',token:nonce.current,page:target.page,selector:target.selector},'*')}>选取上层模块</button><small>Shift 点选可多选。拖方柄拉伸，拖圆柄旋转，按住 Shift 保持比例或按 15° 旋转。多选时手柄作用于整组。{selectionCount>1?`已选择 ${selectionCount} 个元素，样式控件显示最后选中元素的值。`:""}</small>
           <details className="oci-appearance"><summary>位置与大小</summary><div className="oci-appearance-fields">
             {([['x','水平偏移'],['y','垂直偏移'],['width','宽度'],['height','高度']] as const).map(([key,label])=>{
               const size=key==='width'||key==='height';
@@ -582,19 +694,19 @@ export function VisualContentEditor({
           </div>
           <button
             onClick={() => {
+              const chosen=batch.current.length>1?batch.current:[target];
               changeDeleted([
-                ...deletedElements.filter(
-                  (x) => x.page !== target.page || x.selector !== target.selector,
-                ),
-                { page: target.page, selector: target.selector, label: target.label },
+                ...deletedElements.filter(x=>!chosen.some(t=>x.page===t.page&&x.selector===t.selector)),
+                ...chosen.map(({page,selector,label})=>({page,selector,label})),
               ]);
-              setTarget(null);
+              frame.current?.contentWindow?.postMessage({kind:'oci-clear-selection',token:nonce.current},'*');
+              batch.current=[];setSelectionCount(0);setTarget(null);
               setKeys([]);
               setSelected('');
               setMessage('元素已删除，可在已删除元素列表中恢复。删除导航按钮可能影响原网页操作。');
             }}
           >
-            删除所选元素
+            {selectionCount>1?'删除所选 '+selectionCount+' 个元素':'删除所选元素'}
           </button>
           <button
             onClick={() => {
@@ -606,11 +718,15 @@ export function VisualContentEditor({
           </button>
           <button
             onClick={() => {
-              const others=deletedElements.filter(x=>x.page!==target.page||x.selector!==target.selector);
-              const next={...target,...savedSite,x:0,y:0};
-              delete next.width;delete next.height;delete next.layoutPeers;delete next.fontSize;
-              setTarget(next);batch.current=[next];
-              changeDeleted(next.layer||next.textStyle||next.textEdits?.length?[...others,next]:others);
+              const chosen=selectionCount>1?batch.current:[target];
+              const next=chosen.map(item=>{
+                const p={...item,...deletedElements.find(v=>v.page===item.page&&v.selector===item.selector),x:0,y:0};
+                delete p.width;delete p.height;delete p.layoutPeers;delete p.fontSize;delete p.pose;
+                return p;
+              });
+              setTarget(next.at(-1)!);batch.current=next;
+              changeDeleted([...deletedElements.filter(v=>!next.some(p=>v.page===p.page&&v.selector===p.selector)),
+                ...next.filter(p=>p.lift||p.layer||p.textStyle||p.textEdits?.length)]);
             }}
           >
             恢复原位置与大小
@@ -670,7 +786,8 @@ export function VisualContentEditor({
           </p>
           {part.kind === 'image' && mediaPreview?.startsWith('data:image/') && <img alt="选中图片预览" src={mediaPreview} style={{maxWidth:'100%',maxHeight:120,display:'block'}}/>}
           {part.kind === 'video' && <video controls preload="metadata" src={mediaPreview} style={{width:240,maxHeight:150}} />}
-          {part.kind === 'audio' && <audio controls preload="metadata" src={mediaPreview} />}
+          {part.kind === 'audio' && (part.script?.score&&!mediaPreview?<ScorePreview score={part.script.score}/>:<audio controls preload="metadata" src={mediaPreview} />)}
+          {part.script?.score&&<p>原旋律由网页实时合成。试听和下载只包含一轮旋律。换入的音频会循环播放，沿用原背景音开关。替换或恢复后，请点“预览设置 → 更新编辑预览”。</p>}
           {part.kind === 'text' ? (
             <label>
               {part.script?.valueType === 'number' ? '修改数值（答案索引从0开始）' : '修改文字'}
@@ -686,22 +803,25 @@ export function VisualContentEditor({
           ) : (
             <label>
               {part.kind === 'audio' ? '替换选中音频' : part.kind === 'video' ? '替换选中视频' : '替换选中图片'}
+              {part.script?.rawMime&&<small>请用相同格式的录音。替换后点“预览设置 → 更新编辑预览”。原网页的口型时间不会自动重算。</small>}
               <input
                 ref={mediaInput}
                 aria-label={part.kind === 'audio' ? '替换选中音频' : part.kind === 'video' ? '替换选中视频' : '替换选中图片'}
                 type="file"
-                accept={part.kind === 'audio' ? '.mp3,.wav,.ogg,.m4a,.aac,.flac' : part.kind === 'video' ? 'video/mp4,video/webm' : imageFormats}
+                accept={part.script?.rawMime|| (part.kind === 'audio' ? '.mp3,.wav,.ogg,.m4a,.aac,.flac' : part.kind === 'video' ? 'video/mp4,video/webm' : imageFormats)}
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';
                   if (!file) return;
                   try {
                     const f = await replacementFile(file,part.kind);
+                    if(part.script?.rawMime && (f.mime!==part.script.rawMime||rawAudioMime(f.src!.split(',')[1])!==f.mime))
+                      throw Error('这段录音由原网页自行解码，请选择相同格式的音频（'+part.script.rawMime+'）。');
                     if(localSite&&!replaceShared){setSiteImage(f.src);return;}
                     const id = 'html-edit-' + crypto.randomUUID();
                     const related=analysis.parts.filter(p=>p.key===part.key||(part.resource&&p.kind===part.kind&&p.resource===part.resource));
                     onChange({ ...values, ...Object.fromEntries(related.map(p=>[p.key,id])) }, { ...assets, [id]: f.src! }, part.key);
-                    setMessage('素材已替换；即时预览开启时仅更新对应控件，否则点击更新编辑预览。');
+                    setMessage(part.script?.score?'已替换背景旋律。请更新编辑预览后重新开始播放。':'素材已替换；即时预览开启时仅更新对应控件，否则点击更新编辑预览。');
                   } catch (error) {
                     setMessage(String(error));
                   }
